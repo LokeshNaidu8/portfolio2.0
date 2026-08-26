@@ -1,0 +1,168 @@
+@import "tailwindcss";
+@plugin "../hero.ts";
+@source "../node_modules/@heroui/theme/dist/**/*.{js,ts,jsx,tsx}";
+@custom-variant dark (&:is(.dark *));
+
+/*
+  The palette. Values are raw HSL channels written onto <html> at runtime by
+  components/theme/theme-context.tsx, so one style.setProperty() re-skins the
+  entire site with no React re-render.
+
+  Defaults below match the "Porcelain" preset so first paint is already correct.
+*/
+:root {
+  --bg: 232 6% 96%;
+  --surface: 232 8% 99%;
+  --line: 232 5% 87%;
+  --ink: 232 7% 12%;
+  --muted: 232 3% 43%;
+  --accent: 232 22% 72%;
+  --accent-ink: 232 13% 22%;
+  --accent-text: 232 18% 38%;
+}
+
+.dark {
+  --bg: 232 5% 8%;
+  --surface: 232 4% 12%;
+  --line: 232 3% 21%;
+  --ink: 232 4% 94%;
+  --muted: 232 3% 62%;
+  --accent: 232 17% 74%;
+  --accent-ink: 232 18% 11%;
+  --accent-text: 232 12% 78%;
+}
+
+/* Expose the palette and type scale to Tailwind's utility generator. */
+@theme inline {
+  --color-bg: hsl(var(--bg));
+  --color-surface: hsl(var(--surface));
+  --color-line: hsl(var(--line));
+  --color-ink: hsl(var(--ink));
+  --color-muted: hsl(var(--muted));
+  --color-accent: hsl(var(--accent));
+  --color-accent-ink: hsl(var(--accent-ink));
+  --color-accent-text: hsl(var(--accent-text));
+
+  --font-display: var(--font-display-family), ui-sans-serif, system-ui;
+  --font-sans: var(--font-body-family), ui-sans-serif, system-ui;
+  --font-mono: var(--font-mono-family), ui-monospace, monospace;
+
+  /* A deliberate display scale rather than Tailwind's defaults. */
+  --text-display: clamp(3.2rem, 12vw, 11rem);
+  --text-display--line-height: 0.86;
+  --text-display--letter-spacing: -0.045em;
+  --text-title: clamp(2rem, 5vw, 3.6rem);
+  --text-title--line-height: 0.98;
+  --text-title--letter-spacing: -0.03em;
+  --text-lede: clamp(1.05rem, 1.6vw, 1.4rem);
+  --text-lede--line-height: 1.5;
+  --text-lede--letter-spacing: -0.01em;
+  --text-label: 0.6875rem;
+  --text-label--line-height: 1;
+  --text-label--letter-spacing: 0.18em;
+}
+
+/* Tailwind v4 defaults borders to currentColor — pin them to the palette. */
+*,
+::before,
+::after {
+  border-color: hsl(var(--line));
+}
+
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  background: hsl(var(--bg));
+  color: hsl(var(--ink));
+  -webkit-font-smoothing: antialiased;
+  transition: background-color 0.45s ease, color 0.45s ease;
+  overscroll-behavior-y: none;
+}
+
+::selection {
+  background: hsl(var(--accent));
+  color: hsl(var(--accent-ink));
+}
+
+:focus-visible {
+  outline: 2px solid hsl(var(--accent));
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+
+/* Utilities ------------------------------------------------------------- */
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  line-height: 1;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: hsl(var(--muted));
+}
+
+.shell {
+  margin-inline: auto;
+  width: 100%;
+  max-width: 1440px;
+  padding-inline: 1.5rem;
+}
+
+@media (min-width: 768px) {
+  .shell {
+    padding-inline: 2.5rem;
+  }
+}
+
+@media (min-width: 1024px) {
+  .shell {
+    padding-inline: 3.5rem;
+  }
+}
+
+/* Mask for line-by-line display type reveals. */
+.clip-line {
+  display: block;
+  overflow: hidden;
+  padding-bottom: 0.06em;
+}
+
+/* The hue rail: drag surface for custom accents. Lightness and saturation are
+   pinned to the pastel band, so no drag position can produce a vibrant colour. */
+.hue-rail {
+  background-image: linear-gradient(
+    to right,
+    hsl(0 30% 74%),
+    hsl(45 30% 74%),
+    hsl(90 30% 74%),
+    hsl(135 30% 74%),
+    hsl(180 30% 74%),
+    hsl(225 30% 74%),
+    hsl(270 30% 74%),
+    hsl(315 30% 74%),
+    hsl(360 30% 74%)
+  );
+}
+
+.softness-rail {
+  background-image: linear-gradient(
+    to right,
+    hsl(var(--h, 232) 4% 78%),
+    hsl(var(--h, 232) 45% 74%)
+  );
+}
+
+/* Curtain panels ship covered from the server; the first reveal() lifts them,
+   which is what makes the page-load intro work without a flash. */
+.curtain-panel {
+  transform: scaleY(1);
+  transform-origin: bottom;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .curtain-panel {
+    transform: scaleY(0);
+  }
+}
