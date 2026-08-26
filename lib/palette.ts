@@ -8,7 +8,7 @@
  */
 
 export const SOFTNESS_MIN = 6;
-export const SOFTNESS_MAX = 45;
+export const SOFTNESS_MAX = 80;
 
 export type PaletteSeed = { hue: number; softness: number };
 
