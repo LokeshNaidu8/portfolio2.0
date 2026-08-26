@@ -3,6 +3,7 @@ import { Bricolage_Grotesque, Manrope, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { Providers } from "@/app/providers";
 import { SmoothScroll } from "@/components/ui/smooth-scroll";
+import { CustomCursor } from "@/components/ui/custom-cursor";
 import { TransitionProvider } from "@/components/transition/transition-provider";
 import { Navbar } from "@/components/nav/navbar";
 import { Footer } from "@/components/sections/footer";
@@ -59,6 +60,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="min-h-dvh font-sans antialiased">
         <Providers>
           <SmoothScroll />
+          <CustomCursor />
           <TransitionProvider>
             <Navbar />
             <main id="main">{children}</main>

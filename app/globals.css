@@ -32,6 +32,12 @@
   --accent-text: 232 12% 78%;
 }
 
+/* Native arrow stays hidden only once the custom cursor is actually running. */
+.custom-cursor,
+.custom-cursor * {
+  cursor: none !important;
+}
+
 /* Expose the palette and type scale to Tailwind's utility generator. */
 @theme inline {
   --color-bg: hsl(var(--bg));

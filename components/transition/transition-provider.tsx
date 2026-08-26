@@ -40,6 +40,16 @@ const reduced = () =>
 const labelFor = (href: string) =>
   NAV.find((n) => n.href === href)?.label ?? href.replace("/", "");
 
+// Scales inversely with word length so short labels ("Work") get to be huge
+// and long ones ("Contact") shrink just enough to stay on screen — same
+// screen-filling feel either way, instead of a fixed size that only fits
+// the shortest label and clips the longest.
+const fontSizeFor = (text: string) => {
+  const chars = Math.max(text.length, 1);
+  const preferred = Math.min(90 / (chars * 0.6), 30);
+  return `clamp(4rem, ${preferred.toFixed(1)}vw, 28rem)`;
+};
+
 export function TransitionProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -137,7 +147,8 @@ export function TransitionProvider({ children }: { children: React.ReactNode }) 
         <div className="pointer-events-none absolute inset-0 grid place-items-center overflow-hidden">
           <span
             ref={label}
-            className="block whitespace-nowrap font-display text-[clamp(6rem,30vw,28rem)] uppercase leading-none tracking-tighter text-accent-ink opacity-0"
+            style={{ fontSize: fontSizeFor(labelText || "Index") }}
+            className="block whitespace-nowrap font-display uppercase leading-none tracking-tighter text-accent-ink opacity-0"
           >
             {labelText}
           </span>
