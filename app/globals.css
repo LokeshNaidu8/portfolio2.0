@@ -11,8 +11,8 @@
   Defaults below match the "Porcelain" preset so first paint is already correct.
 */
 :root {
-  --bg: 232 6% 96%;
-  --surface: 232 8% 99%;
+  --bg: 232 26% 93%;
+  --surface: 232 17% 97%;
   --line: 232 5% 87%;
   --ink: 232 7% 12%;
   --muted: 232 3% 43%;

@@ -4,11 +4,11 @@
  */
 
 export const SITE = {
-  name: "Aarav Shah", // TODO
+  name: "Lokesh Naidu", // TODO
   role: "Frontend engineer",
   location: "Mumbai, IN", // TODO
   timezone: "Asia/Kolkata",
-  email: "hello@aaravshah.dev", // TODO
+  email: "lokeshwaran8799@gmail.com", // TODO
   available: true,
   intro:
     "I build interfaces that stay calm under pressure — design systems, motion, and the unglamorous performance work that makes both hold up on a mid-range phone.",

@@ -137,7 +137,7 @@ export function TransitionProvider({ children }: { children: React.ReactNode }) 
         <div className="pointer-events-none absolute inset-0 grid place-items-center overflow-hidden">
           <span
             ref={label}
-            className="block font-display text-title uppercase tracking-tight text-accent-ink opacity-0"
+            className="block whitespace-nowrap font-display text-[clamp(6rem,30vw,28rem)] uppercase leading-none tracking-tighter text-accent-ink opacity-0"
           >
             {labelText}
           </span>

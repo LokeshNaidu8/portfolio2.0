@@ -4,7 +4,7 @@ import { ContactForm } from "@/components/sections/contact-form";
 import { SITE } from "@/lib/site";
 
 export const metadata: Metadata = {
-  title: "Contact — Aarav Shah",
+  title: "Contact — Lokesh Naidu",
   description: "Project enquiries, collaborations, and everything in between.",
 };
 

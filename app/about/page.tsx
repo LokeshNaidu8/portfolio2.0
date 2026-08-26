@@ -4,7 +4,7 @@ import { Reveal } from "@/components/ui/reveal";
 import { PRINCIPLES, SITE, STACK } from "@/lib/site";
 
 export const metadata: Metadata = {
-  title: "About — Aarav Shah",
+  title: "About — Lokesh Naidu",
   description: SITE.intro,
 };
 

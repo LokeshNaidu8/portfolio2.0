@@ -4,7 +4,7 @@ import { WorkIndex } from "@/components/sections/work-index";
 import { PROJECTS } from "@/lib/site";
 
 export const metadata: Metadata = {
-  title: "Work — Aarav Shah",
+  title: "Work — Lokesh Naidu",
   description: "Selected projects: payments tooling, publishing software, transit data.",
 };
 

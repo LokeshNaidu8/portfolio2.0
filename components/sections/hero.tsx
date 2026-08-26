@@ -69,10 +69,10 @@ export function Hero() {
 
       <h1 className="mt-8 font-display text-display">
         <span data-hero-line className="clip-line">
-          <span className="block">Aarav</span>
+          <span className="block">Lokesh</span>
         </span>
         <span data-hero-line className="clip-line">
-          <span className="block text-accent-text">Shah</span>
+          <span className="block text-accent-text">Naidu</span>
         </span>
       </h1>
 

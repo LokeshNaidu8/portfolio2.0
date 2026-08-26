@@ -11,7 +11,7 @@ import {
   Tooltip,
   useDisclosure,
 } from "@heroui/react";
-import { PRESETS, SOFTNESS_MAX, SOFTNESS_MIN, swatch } from "@/lib/palette";
+import { accentInk, PRESETS, SOFTNESS_MAX, SOFTNESS_MIN, swatch, tint } from "@/lib/palette";
 import { usePalette } from "@/components/theme/theme-context";
 
 /** HeroUI slider, restyled to sit on a gradient rail instead of its own track. */
@@ -128,13 +128,14 @@ export function ThemeStudio() {
             </div>
 
             {/* Tabs -------------------------------------------------------- */}
-            <div className="mb-5 flex gap-6">
+            <div className="mb-5 inline-flex gap-1 rounded-full border border-line p-1 w-fit">
               {(["presets", "custom"] as const).map((t) => (
                 <button
                   key={t}
                   onClick={() => setTab(t)}
-                  className={`eyebrow border-b pb-1 transition-colors ${
-                    tab === t ? "border-ink text-ink" : "border-transparent hover:text-ink"
+                  aria-pressed={tab === t}
+                  className={`eyebrow rounded-full px-4 py-1.5 transition-colors ${
+                    tab === t ? "bg-accent text-accent-ink" : "text-muted hover:text-ink"
                   }`}
                 >
                   {t}
@@ -146,21 +147,46 @@ export function ThemeStudio() {
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                 {PRESETS.map((p) => {
                   const active = presetId === p.id;
+                  const color = accentInk(p, mode);
                   return (
                     <button
                       key={p.id}
                       onClick={() => setPreset(p.id)}
+                      aria-pressed={active}
+                      style={
+                        active
+                          ? { background: tint(p, mode), borderColor: color, boxShadow: `inset 0 0 0 1px ${color}` }
+                          : undefined
+                      }
                       className={`group flex flex-col gap-3 border p-3 text-left transition-colors ${
-                        active ? "border-ink" : "border-line hover:border-ink/40"
+                        active ? "" : "border-line hover:border-ink/40"
                       }`}
                     >
                       <span
                         className="h-12 w-full border border-ink/10"
                         style={{ background: swatch(p) }}
                       />
-                      <span>
-                        <span className="block text-sm">{p.name}</span>
+                      <span className="relative pr-5">
+                        <span
+                          className="block text-sm"
+                          style={active ? { color } : undefined}
+                        >
+                          {p.name}
+                        </span>
                         <span className="mt-0.5 block text-xs leading-snug text-muted">{p.note}</span>
+                        {active && (
+                          <svg
+                            viewBox="0 0 20 20"
+                            fill={swatch(p)}
+                            className="absolute bottom-0 right-0 h-5 w-5"
+                          >
+                            <path
+                              fillRule="evenodd"
+                              clipRule="evenodd"
+                              d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.857-9.809a.75.75 0 00-1.214-.882l-3.483 4.79-1.88-1.88a.75.75 0 10-1.06 1.061l2.5 2.5a.75.75 0 001.137-.089l4-5.5z"
+                            />
+                          </svg>
+                        )}
                       </span>
                     </button>
                   );
