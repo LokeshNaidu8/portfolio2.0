@@ -6,37 +6,44 @@ import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { useGSAP } from "@gsap/react";
 import { PROJECTS, type Project } from "@/lib/site";
 
-gsap.registerPlugin(ScrollTrigger);
+gsap.registerPlugin(useGSAP, ScrollTrigger);
 
-/**
- * Work as an index, not a grid of cards. Years carry the ordering, so there are
- * no decorative 01/02/03 markers — the date is the real sequence.
- */
 function Row({ project, expanded }: { project: Project; expanded: boolean }) {
   const row = useRef<HTMLDivElement>(null);
   const fill = useRef<HTMLSpanElement>(null);
+  const hover = useRef<gsap.core.Timeline | null>(null);
 
-  const enter = () => {
-    gsap.to(fill.current, { scaleY: 1, duration: 0.45, ease: "power3.out", transformOrigin: "bottom" });
-    gsap.to(row.current!.querySelectorAll("[data-arrow]"), { x: 6, duration: 0.4, ease: "power2.out" });
-  };
-  const leave = () => {
-    gsap.to(fill.current, { scaleY: 0, duration: 0.35, ease: "power3.in", transformOrigin: "bottom" });
-    gsap.to(row.current!.querySelectorAll("[data-arrow]"), { x: 0, duration: 0.4, ease: "power2.out" });
-  };
+  useGSAP(
+    () => {
+      gsap.set(fill.current, { scaleY: 0, transformOrigin: "bottom center" });
+
+      // One paused timeline per row. play()/reverse() can never overlap
+      // themselves, so no overwrite fights and no stuck states.
+      hover.current = gsap
+        .timeline({ paused: true, defaults: { duration: 0.45, ease: "power3.out" } })
+        .to(fill.current, { scaleY: 1 }, 0)
+        .to(row.current!.querySelectorAll("[data-arrow]"), { x: 6 }, 0);
+    },
+    { scope: row },
+  );
+
+  // Slightly faster on the way out — reads as more responsive than a
+  // symmetrical reverse.
+  const enter = () => hover.current?.timeScale(1).play();
+  const leave = () => hover.current?.timeScale(1.4).reverse();
 
   return (
     <div
       ref={row}
-      onMouseEnter={enter}
-      onMouseLeave={leave}
+      onPointerEnter={enter}
+      onPointerLeave={leave}
       data-work-row
       className="group relative border-b border-line"
     >
       <span
         ref={fill}
         aria-hidden
-        className="absolute inset-0 scale-y-0 bg-accent/25"
+        className="pointer-events-none absolute inset-0 bg-accent/25"
       />
       <div className="relative grid grid-cols-12 items-baseline gap-4 px-1 py-7 md:py-9">
         <span className="col-span-3 font-mono text-[11px] uppercase tracking-[0.16em] text-muted md:col-span-2">
@@ -82,16 +89,23 @@ export function WorkIndex({
 
   useGSAP(
     () => {
+      const rows = gsap.utils.toArray<HTMLElement>("[data-work-row]");
+
+      // Rows are invisible and moving during the entrance — make them
+      // unhoverable so they can't fire pointer events at the wrong row.
+      gsap.set(rows, { pointerEvents: "none" });
+
       gsap.fromTo(
-        "[data-work-row]",
-        { y: 40, opacity: 0 },
+        rows,
+        { y: 40, autoAlpha: 0 },
         {
           y: 0,
-          opacity: 1,
+          autoAlpha: 1,
           duration: 0.9,
           ease: "power3.out",
           stagger: 0.09,
           scrollTrigger: { trigger: scope.current, start: "top 80%", once: true },
+          onComplete: () => gsap.set(rows, { clearProps: "transform,pointerEvents" }),
         },
       );
     },
