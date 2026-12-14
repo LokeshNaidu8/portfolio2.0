@@ -11,7 +11,7 @@ export default function HomePage() {
     <PageShell>
       <Hero />
       <Marquee />
-      <WorkIndex />
+      <WorkIndex heading="Experience" />
 
       <section className="shell py-16 md:py-24">
         <h2 className="eyebrow border-b border-line pb-4">How I work</h2>
@@ -32,7 +32,7 @@ export default function HomePage() {
             className="group flex flex-wrap items-baseline justify-between gap-4"
           >
             <span className="font-display text-title tracking-tight group-hover:text-accent-text">
-              Start a project
+              Start a conversation
             </span>
             <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-muted group-hover:text-ink">
               Contact →

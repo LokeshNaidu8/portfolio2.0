@@ -11,13 +11,21 @@ export function Footer() {
     <footer className="border-t border-line">
       <div className="shell grid gap-10 py-14 md:grid-cols-12">
         <div className="md:col-span-5">
-          <p className="font-display text-title">Let's build something quiet.</p>
-          <a
-            href={`mailto:${SITE.email}`}
-            className="mt-4 inline-block border-b border-line pb-0.5 text-sm text-muted transition-colors hover:border-ink hover:text-ink"
-          >
-            {SITE.email}
-          </a>
+          <p className="font-display text-title">Let's build something that scales.</p>
+          <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2">
+            <a
+              href={`mailto:${SITE.email}`}
+              className="inline-block border-b border-line pb-0.5 text-sm text-muted transition-colors hover:border-ink hover:text-ink"
+            >
+              {SITE.email}
+            </a>
+            <a
+              href={SITE.phoneHref}
+              className="inline-block border-b border-line pb-0.5 text-sm text-muted transition-colors hover:border-ink hover:text-ink"
+            >
+              {SITE.phone}
+            </a>
+          </div>
         </div>
 
         <nav aria-label="Footer" className="md:col-span-3">
@@ -48,6 +56,15 @@ export function Footer() {
                 </a>
               </li>
             ))}
+            <li>
+              <a
+                href={SITE.resumeUrl}
+                download={SITE.resumeDownloadName}
+                className="text-sm text-muted hover:text-ink"
+              >
+                Resume (PDF)
+              </a>
+            </li>
           </ul>
         </div>
       </div>

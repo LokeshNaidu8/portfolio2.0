@@ -16,7 +16,7 @@ export function Marquee() {
       if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       gsap.to("[data-track]", {
         xPercent: -50,
-        duration: 38,
+        duration: 58,
         ease: "none",
         repeat: -1,
       });
@@ -31,7 +31,7 @@ export function Marquee() {
       aria-hidden
     >
       <div data-track className="flex w-max gap-8 whitespace-nowrap will-change-transform">
-        {[...WORDS, ...WORDS, ...WORDS, ...WORDS].map((w, i) => (
+        {[...WORDS, ...WORDS].map((w, i) => (
           <span
             key={i}
             className="font-mono text-[11px] uppercase tracking-[0.18em] text-muted"

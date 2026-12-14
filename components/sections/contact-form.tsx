@@ -8,24 +8,27 @@ const field =
 
 /**
  * No backend: submitting opens the user's mail client with the message
- * pre-composed. Swap `handleSubmit` for a fetch to /api/contact when you add one.
+ * pre-composed and shows an inline confirmation with direct contact fallback.
  */
 export function ContactForm() {
   const [name, setName] = useState("");
   const [from, setFrom] = useState("");
   const [message, setMessage] = useState("");
+  const [submitted, setSubmitted] = useState(false);
 
-  const ready = name.trim() && from.trim() && message.trim();
+  const ready = Boolean(name.trim() && from.trim() && message.trim());
 
-  const handleSubmit = () => {
+  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
     if (!ready) return;
-    const subject = encodeURIComponent(`Project enquiry — ${name}`);
-    const body = encodeURIComponent(`${message}\n\n—\n${name}\n${from}`);
+    const subject = encodeURIComponent(`Enquiry for ${SITE.name} — ${name.trim()}`);
+    const body = encodeURIComponent(`${message.trim()}\n\n—\n${name.trim()}\n${from.trim()}`);
+    setSubmitted(true);
     window.location.href = `mailto:${SITE.email}?subject=${subject}&body=${body}`;
   };
 
   return (
-    <div className="space-y-7">
+    <form onSubmit={handleSubmit} className="space-y-7">
       <div>
         <label htmlFor="name" className="eyebrow">
           Your name
@@ -34,8 +37,11 @@ export function ContactForm() {
           id="name"
           className={field}
           value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="Priya Menon"
+          onChange={(e) => {
+            setName(e.target.value);
+            if (submitted) setSubmitted(false);
+          }}
+          placeholder="Your full name"
         />
       </div>
 
@@ -48,27 +54,33 @@ export function ContactForm() {
           type="email"
           className={field}
           value={from}
-          onChange={(e) => setFrom(e.target.value)}
+          onChange={(e) => {
+            setFrom(e.target.value);
+            if (submitted) setSubmitted(false);
+          }}
           placeholder="you@company.com"
         />
       </div>
 
       <div>
         <label htmlFor="message" className="eyebrow">
-          The project
+          Role or project details
         </label>
         <textarea
           id="message"
           rows={5}
           className={`${field} resize-none`}
           value={message}
-          onChange={(e) => setMessage(e.target.value)}
-          placeholder="What it is, who it's for, and the deadline you're working to."
+          onChange={(e) => {
+            setMessage(e.target.value);
+            if (submitted) setSubmitted(false);
+          }}
+          placeholder="Share the role, team, or backend architecture challenge you'd like to discuss."
         />
       </div>
 
       <button
-        onClick={handleSubmit}
+        type="submit"
         disabled={!ready}
         className="bg-accent px-6 py-3.5 font-mono text-[11px] uppercase tracking-[0.16em] text-accent-ink transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
       >
@@ -80,6 +92,12 @@ export function ContactForm() {
           Fill in all three fields to send.
         </p>
       )}
-    </div>
+
+      {submitted && (
+        <p role="status" className="font-mono text-[11px] text-accent-text">
+          Opening your mail client — you can also email {SITE.email} or call {SITE.phone} directly.
+        </p>
+      )}
+    </form>
   );
 }

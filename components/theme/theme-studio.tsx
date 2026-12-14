@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Button,
   Modal,
@@ -64,6 +64,19 @@ export function ThemeStudio() {
   const { isOpen, onOpen, onClose } = useDisclosure();
   const [tab, setTab] = useState<"presets" | "custom">("presets");
 
+  // Pause Lenis background scroll while the modal is open so touch/wheel scroll
+  // inside the modal body works smoothly on mobile and desktop.
+  useEffect(() => {
+    if (isOpen) {
+      window.__lenis?.stop();
+    } else {
+      window.__lenis?.start();
+    }
+    return () => {
+      window.__lenis?.start();
+    };
+  }, [isOpen]);
+
   return (
     <>
       <Tooltip content="Theme" placement="left" delay={300} closeDelay={0}>
@@ -86,38 +99,45 @@ export function ThemeStudio() {
         isOpen={isOpen}
         onClose={onClose}
         size="lg"
+        placement="center"
+        scrollBehavior="inside"
         backdrop="blur"
         hideCloseButton
         classNames={{
-          backdrop: "bg-ink/20",
-          base: "border border-line bg-surface text-ink rounded-none",
-          body: "px-6 pb-7 pt-0",
-          header: "px-6 pt-6 pb-4",
+          wrapper: "z-[80] items-center justify-center p-3 sm:p-6 overflow-hidden",
+          backdrop: "z-[79] bg-ink/25",
+          base: "m-0 w-full max-w-[calc(100vw-1.5rem)] sm:max-w-lg max-h-[85dvh] flex flex-col border border-line bg-surface text-ink rounded-none shadow-xl",
+          header: "shrink-0 border-b border-line px-4 py-4 sm:px-6 sm:pt-6 sm:pb-4",
+          body: "flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:pb-7 sm:pt-5",
         }}
       >
         <ModalContent>
-          <ModalHeader className="flex items-start justify-between">
-            <div>
-              <h2 className="font-display text-2xl tracking-tight">Theme</h2>
-              <p className="mt-1 text-sm text-muted">
+          <ModalHeader className="flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <h2 className="font-display text-xl tracking-tight sm:text-2xl">Theme</h2>
+              <p className="mt-1 text-xs leading-snug text-muted sm:text-sm">
                 Saturation is capped, so every palette stays pastel.
               </p>
             </div>
-            <button onClick={onClose} className="eyebrow hover:text-ink" aria-label="Close">
+            <button
+              onClick={onClose}
+              className="eyebrow shrink-0 border border-line px-3 py-2 hover:border-ink hover:text-ink"
+              aria-label="Close theme settings"
+            >
               Close
             </button>
           </ModalHeader>
 
-          <ModalBody>
+          <ModalBody data-lenis-prevent>
             {/* Light / dark ------------------------------------------------ */}
-            <div className="mb-6 flex items-center justify-between border-y border-line py-4">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4 sm:mb-5">
               <span className="eyebrow">Appearance</span>
               <div className="flex gap-1 rounded-full border border-line p-1">
                 {(["light", "dark"] as const).map((m) => (
                   <button
                     key={m}
                     onClick={() => mode !== m && toggleMode()}
-                    className={`rounded-full px-4 py-1.5 font-mono text-[11px] uppercase tracking-[0.14em] transition-colors ${
+                    className={`rounded-full px-3.5 py-1.5 font-mono text-[11px] uppercase tracking-[0.14em] transition-colors sm:px-4 ${
                       mode === m ? "bg-accent text-accent-ink" : "text-muted hover:text-ink"
                     }`}
                   >
@@ -128,13 +148,13 @@ export function ThemeStudio() {
             </div>
 
             {/* Tabs -------------------------------------------------------- */}
-            <div className="mb-5 inline-flex gap-1 rounded-full border border-line p-1 w-fit">
+            <div className="mb-4 inline-flex w-fit gap-1 rounded-full border border-line p-1 sm:mb-5">
               {(["presets", "custom"] as const).map((t) => (
                 <button
                   key={t}
                   onClick={() => setTab(t)}
                   aria-pressed={tab === t}
-                  className={`eyebrow rounded-full px-4 py-1.5 transition-colors ${
+                  className={`eyebrow rounded-full px-3.5 py-1.5 transition-colors sm:px-4 ${
                     tab === t ? "bg-accent text-accent-ink" : "text-muted hover:text-ink"
                   }`}
                 >
@@ -155,30 +175,36 @@ export function ThemeStudio() {
                       aria-pressed={active}
                       style={
                         active
-                          ? { background: tint(p, mode), borderColor: color, boxShadow: `inset 0 0 0 1px ${color}` }
+                          ? {
+                              background: tint(p, mode),
+                              borderColor: color,
+                              boxShadow: `inset 0 0 0 1px ${color}`,
+                            }
                           : undefined
                       }
-                      className={`group flex flex-col gap-3 border p-3 text-left transition-colors ${
+                      className={`group flex flex-col gap-2 border p-2.5 text-left transition-colors sm:gap-3 sm:p-3 ${
                         active ? "" : "border-line hover:border-ink/40"
                       }`}
                     >
                       <span
-                        className="h-12 w-full border border-ink/10"
+                        className="h-8 w-full border border-ink/10 sm:h-12"
                         style={{ background: swatch(p) }}
                       />
-                      <span className="relative pr-5">
+                      <span className="relative block pr-5">
                         <span
-                          className="block text-sm"
+                          className="block text-sm font-medium"
                           style={active ? { color } : undefined}
                         >
                           {p.name}
                         </span>
-                        <span className="mt-0.5 block text-xs leading-snug text-muted">{p.note}</span>
+                        <span className="mt-0.5 block text-[11px] leading-snug text-muted sm:text-xs">
+                          {p.note}
+                        </span>
                         {active && (
                           <svg
                             viewBox="0 0 20 20"
                             fill={swatch(p)}
-                            className="absolute bottom-0 right-0 h-5 w-5"
+                            className="absolute right-0 top-0 h-4 w-4 sm:bottom-0 sm:top-auto sm:h-5 sm:w-5"
                           >
                             <path
                               fillRule="evenodd"
@@ -193,7 +219,7 @@ export function ThemeStudio() {
                 })}
               </div>
             ) : (
-              <div className="space-y-6">
+              <div className="space-y-5 sm:space-y-6">
                 <RailSlider
                   label="Hue"
                   hint={`${Math.round(seed.hue)}°`}
@@ -218,8 +244,8 @@ export function ThemeStudio() {
                   <div className="mt-2 grid grid-cols-5 border border-line">
                     {(["--bg", "--surface", "--line", "--accent", "--ink"] as const).map((v) => (
                       <div key={v} className="border-r border-line last:border-r-0">
-                        <div className="h-14" style={{ background: `hsl(var(${v}))` }} />
-                        <div className="border-t border-line px-1.5 py-1 font-mono text-[9px] text-muted">
+                        <div className="h-10 sm:h-14" style={{ background: `hsl(var(${v}))` }} />
+                        <div className="border-t border-line px-1 py-1 font-mono text-[9px] text-muted sm:px-1.5">
                           {v.replace("--", "")}
                         </div>
                       </div>

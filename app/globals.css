@@ -54,7 +54,7 @@
   --font-mono: var(--font-mono-family), ui-monospace, monospace;
 
   /* A deliberate display scale rather than Tailwind's defaults. */
-  --text-display: clamp(3.2rem, 12vw, 11rem);
+  --text-display: clamp(3.2rem, 11.5vw, 10.5rem);
   --text-display--line-height: 0.86;
   --text-display--letter-spacing: -0.045em;
   --text-title: clamp(2rem, 5vw, 3.6rem);

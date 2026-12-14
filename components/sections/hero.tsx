@@ -57,36 +57,41 @@ export function Hero() {
 
   return (
     <section ref={scope} className="shell pb-20 pt-16 md:pb-28 md:pt-24">
-      <div data-hero-meta className="eyebrow flex items-center gap-3">
-        <span className="relative flex h-1.5 w-1.5">
-          <span className="absolute inset-0 animate-ping rounded-full bg-accent" />
-          <span className="relative h-1.5 w-1.5 rounded-full bg-accent" />
+      <div data-hero-meta className="eyebrow flex flex-wrap items-center gap-x-3 gap-y-2 leading-relaxed">
+        <span className="inline-flex items-center gap-2.5">
+          <span className="relative flex h-1.5 w-1.5 shrink-0">
+            <span className="absolute inset-0 animate-ping rounded-full bg-accent" />
+            <span className="relative h-1.5 w-1.5 rounded-full bg-accent" />
+          </span>
+          <span>{SITE.available ? SITE.availabilityLabel : "Currently booked"}</span>
         </span>
-        {SITE.available ? "Available for work" : "Currently booked"}
-        <span className="h-px w-8 bg-line" />
-        {SITE.location} · <LocalTime />
+        <span className="hidden h-px w-8 bg-line sm:inline-block" />
+        <span>
+          {SITE.location} · <LocalTime />
+        </span>
       </div>
 
       <h1 className="mt-8 font-display text-display">
         <span data-hero-line className="clip-line">
-          <span className="block">Lokesh</span>
+          <span className="block">{SITE.firstName}</span>
         </span>
         <span data-hero-line className="clip-line">
-          <span className="block text-accent-text">Naidu</span>
+          <span className="block text-accent-text">{SITE.lastName}</span>
         </span>
       </h1>
 
-      <div className="mt-10 grid gap-10 border-t border-line pt-8 md:grid-cols-12">
+      <p data-hero-meta className="eyebrow mt-5 leading-relaxed text-ink/80">
+        {SITE.subtitle} · {SITE.role}
+      </p>
+
+      <div className="mt-8 grid gap-10 border-t border-line pt-8 md:grid-cols-12">
         <p data-hero-meta className="max-w-[62ch] text-lede md:col-span-7">
           {SITE.intro}
         </p>
 
         <div data-hero-meta className="md:col-span-5 md:pl-6">
           <span className="eyebrow">Currently</span>
-          <p className="mt-3 text-sm leading-relaxed text-muted">
-            Building design systems and motion work for product teams. Previously shipped
-            reconciliation tooling used by finance teams across three markets.
-          </p>
+          <p className="mt-3 text-sm leading-relaxed text-muted">{SITE.currently}</p>
 
           <div className="mt-7 flex flex-wrap gap-3">
             <Magnetic>
@@ -94,7 +99,7 @@ export function Hero() {
                 href="/work"
                 className="inline-block bg-accent px-5 py-3 font-mono text-[11px] uppercase tracking-[0.16em] text-accent-ink transition-opacity hover:opacity-90"
               >
-                See the work
+                See experience
               </TransitionLink>
             </Magnetic>
             <Magnetic>
@@ -105,6 +110,13 @@ export function Hero() {
                 Get in touch
               </TransitionLink>
             </Magnetic>
+            <a
+              href={SITE.resumeUrl}
+              download={SITE.resumeDownloadName}
+              className="inline-block border border-line px-5 py-3 font-mono text-[11px] uppercase tracking-[0.16em] text-muted transition-colors hover:border-ink hover:text-ink"
+            >
+              Resume PDF
+            </a>
           </div>
         </div>
       </div>
