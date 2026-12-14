@@ -2,12 +2,9 @@
 
 import { TransitionLink } from "@/components/transition/transition-link";
 import { ResumeDownloadLink } from "@/components/ui/resume-download-link";
-import { usePalette } from "@/components/theme/theme-context";
 import { NAV, SITE } from "@/lib/site";
 
 export function Footer() {
-  const { mode, toggleMode, mounted } = usePalette();
-
   return (
     <footer className="mt-16 border-t border-line bg-surface/60">
       <div className="shell grid gap-10 py-14 md:grid-cols-12">
@@ -80,13 +77,6 @@ export function Footer() {
         <span>
           © {new Date().getFullYear()} {SITE.name} · {SITE.location}
         </span>
-        <button
-          type="button"
-          onClick={toggleMode}
-          className="rounded-lg border border-line px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:border-accent hover:text-accent-text"
-        >
-          {mounted ? (mode === "dark" ? "Switch to light mode" : "Switch to dark mode") : "Theme"}
-        </button>
       </div>
     </footer>
   );

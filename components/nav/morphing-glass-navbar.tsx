@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import gsap from "gsap";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Moon, Sun } from "lucide-react";
+import { Tooltip } from "@heroui/react";
 import { usePalette } from "@/components/theme/theme-context";
 import { ThemeStudio } from "@/components/theme/theme-studio";
 import { TransitionLink } from "@/components/transition/transition-link";
@@ -37,7 +38,7 @@ export function MorphingGlassNavbar() {
   const pathname = usePathname();
   const router = useRouter();
   const { navigate } = useTransitionRouter();
-  const { triggerOverlayWave } = usePalette();
+  const { triggerOverlayWave, mode, toggleMode, mounted } = usePalette();
   const ringGradId = useId();
 
   const [isOpen, setIsOpen] = useState(false);
@@ -349,6 +350,44 @@ export function MorphingGlassNavbar() {
             </span>
           </a>
           <ThemeStudio />
+          <Tooltip
+            content={
+              mounted
+                ? mode === "dark"
+                  ? "Switch to light mode"
+                  : "Switch to dark mode"
+                : "Toggle color mode"
+            }
+            placement="bottom"
+            delay={250}
+            closeDelay={0}
+          >
+            <button
+              type="button"
+              onClick={toggleMode}
+              data-testid="mode-toggle-btn"
+              aria-label={
+                mounted
+                  ? mode === "dark"
+                    ? "Switch to light mode"
+                    : "Switch to dark mode"
+                  : "Toggle color mode"
+              }
+              className="glass-nav group flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full text-ink/85 transition-transform duration-150 hover:scale-[1.04] hover:text-ink active:scale-[0.96] sm:h-12 sm:w-12"
+            >
+              {mounted && mode === "light" ? (
+                <Moon
+                  aria-hidden="true"
+                  className="h-[18px] w-[18px] transition-transform duration-200 group-hover:-rotate-12"
+                />
+              ) : (
+                <Sun
+                  aria-hidden="true"
+                  className="h-[18px] w-[18px] transition-transform duration-200 group-hover:rotate-45"
+                />
+              )}
+            </button>
+          </Tooltip>
         </div>
 
         {/* Right Anchor: Kinetic Command Compass + Orbital Scroll-Dial Trigger */}
