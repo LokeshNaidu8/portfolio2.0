@@ -2,12 +2,18 @@ import type { Metadata } from "next";
 import { Bricolage_Grotesque, Manrope, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { Providers } from "@/app/providers";
+import { BarbaContainer, TransitionProvider } from "@/components/transition/transition-provider";
 import { SmoothScroll } from "@/components/ui/smooth-scroll";
-import { CustomCursor } from "@/components/ui/custom-cursor";
-import { TransitionProvider } from "@/components/transition/transition-provider";
-import { Navbar } from "@/components/nav/navbar";
+import { MorphingGlassNavbar } from "@/components/nav/morphing-glass-navbar";
 import { Footer } from "@/components/sections/footer";
+import { GeoBgCanvas } from "@/components/bg/geo-bg-canvas";
+import { ThemeOverlayDock } from "@/components/bg/theme-overlay-dock";
+import { CustomCursor } from "@/components/ui/custom-cursor";
+import { StackShield } from "@/components/ui/stack-shield";
+import { buildBootstrapShieldScript } from "@/lib/stack-shield";
 import { SITE } from "@/lib/site";
+
+const stackShieldBootstrap = buildBootstrapShieldScript();
 
 const display = Bricolage_Grotesque({
   subsets: ["latin"],
@@ -27,25 +33,37 @@ export const metadata: Metadata = {
   },
 };
 
-/**
- * Applies the stored palette before first paint. Duplicates the maths in
- * lib/palette.ts on purpose — an import here would land after hydration and you
- * would see the default theme flash first.
- */
 const noFlash = `
 (function(){
   try {
-    var s = JSON.parse(localStorage.getItem('portfolio.palette') || 'null') || {hue:232, softness:22};
+    var studioMap = {
+      'dark-obsidian': {'--bg':'228 24% 4%','--surface':'226 20% 8%','--line':'224 16% 18%','--ink':'210 20% 96%','--muted':'220 12% 66%','--accent':'190 88% 54%','--accent-2':'34 92% 54%','--accent-3':'318 78% 58%','--accent-ink':'228 30% 6%','--accent-text':'190 92% 66%'},
+      'midnight-warm': {'--bg':'24 22% 5%','--surface':'24 18% 9%','--line':'26 16% 19%','--ink':'34 24% 95%','--muted':'28 12% 66%','--accent':'34 92% 56%','--accent-2':'12 86% 58%','--accent-3':'188 82% 52%','--accent-ink':'24 28% 7%','--accent-text':'36 94% 68%'},
+      'cyber-slate': {'--bg':'218 28% 7%','--surface':'218 24% 11%','--line':'216 20% 22%','--ink':'210 26% 96%','--muted':'215 14% 68%','--accent':'198 92% 56%','--accent-2':'252 86% 66%','--accent-3':'158 80% 50%','--accent-ink':'220 32% 8%','--accent-text':'198 94% 68%'},
+      'minimal-light': {'--bg':'216 22% 98%','--surface':'0 0% 100%','--line':'216 16% 87%','--ink':'222 28% 11%','--muted':'220 12% 42%','--accent':'222 86% 52%','--accent-2':'24 90% 52%','--accent-3':'160 76% 40%','--accent-ink':'0 0% 100%','--accent-text':'222 86% 42%'}
+    };
+    var studioId = localStorage.getItem('loki.portfolio.v2.studioTheme') || 'dark-obsidian';
+    if (studioId !== 'none' && studioMap[studioId]) {
+      var vars = studioMap[studioId];
+      Object.keys(vars).forEach(function(k){
+        document.documentElement.style.setProperty(k, vars[k]);
+      });
+      return;
+    }
+    var s = JSON.parse(localStorage.getItem('loki.portfolio.v2.palette') || 'null') || {hue:190, softness:88};
     var h = ((s.hue % 360) + 360) % 360;
-    var sat = Math.min(45, Math.max(6, s.softness));
-    var dark = document.documentElement.classList.contains('dark');
+    var h2 = (h + 202) % 360;
+    var h3 = (h + 138) % 360;
+    var sat = Math.min(95, Math.max(35, s.softness));
+    var dark = !document.documentElement.classList.contains('light');
     var m = dark
-      ? {'--bg':[sat*0.22,8],'--surface':[sat*0.2,12],'--line':[sat*0.16,21],'--ink':[sat*0.18,94],'--muted':[sat*0.14,62],'--accent':[sat*0.78,74],'--accent-ink':[sat*0.8,11],'--accent-text':[sat*0.55,78]}
-      : {'--bg':[sat*0.26,96],'--surface':[sat*0.34,99],'--line':[sat*0.24,87],'--ink':[sat*0.3,12],'--muted':[sat*0.16,43],'--accent':[sat,72],'--accent-ink':[sat*0.6,22],'--accent-text':[sat*0.8,38]};
+      ? {'--bg':[h2,16,6],'--surface':[h2,15,10],'--line':[h2,14,20],'--ink':[h,12,96],'--muted':[h2,10,68],'--accent':[h,sat,58],'--accent-2':[h2,Math.max(45,sat-4),60],'--accent-3':[h3,Math.max(45,sat-6),56],'--accent-ink':[h,24,98],'--accent-text':[h,Math.max(65,sat),68]}
+      : {'--bg':[h,24,98],'--surface':[0,0,100],'--line':[h,16,87],'--ink':[h2,22,11],'--muted':[h2,11,41],'--accent':[h,sat,51],'--accent-2':[h2,Math.max(45,sat-4),50],'--accent-3':[h3,Math.max(45,sat-8),43],'--accent-ink':[0,0,100],'--accent-text':[h,Math.max(65,sat),40]};
     Object.keys(m).forEach(function(k){
-      document.documentElement.style.setProperty(k, h + ' ' + Math.round(m[k][0]) + '% ' + m[k][1] + '%');
+      var v = m[k];
+      document.documentElement.style.setProperty(k, Math.round(v[0]) + ' ' + Math.round(v[1]) + '% ' + Math.round(v[2]) + '%');
     });
-    document.documentElement.style.setProperty('--h', String(h));
+    document.documentElement.style.setProperty('--h', String(Math.round(h)));
   } catch (e) {}
 })();
 `;
@@ -59,15 +77,31 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     >
       <body className="min-h-dvh font-sans antialiased">
         <Providers>
-          <SmoothScroll />
-          <CustomCursor />
+          {/* Persistent full-viewport interactive geometric canvas — strictly outside Barba container */}
+          <GeoBgCanvas />
+
           <TransitionProvider>
-            <Navbar />
-            <main id="main">{children}</main>
-            <Footer />
+            <SmoothScroll />
+            <MorphingGlassNavbar />
+
+            <BarbaContainer>
+              <main id="main" className="pt-20 sm:pt-24">
+                {children}
+              </main>
+              <Footer />
+            </BarbaContainer>
           </TransitionProvider>
+
+          {/* Persistent unobtrusive floating Theme & Overlay switcher */}
+          <ThemeOverlayDock />
+
+          {/* Global dual-layer GSAP glassmorphic custom cursor (fine-pointer desktop only) */}
+          <CustomCursor />
+
+          {/* Scrubs passive framework meta tags and read-only library telemetry globals */}
+          <StackShield />
         </Providers>
-        <script dangerouslySetInnerHTML={{ __html: noFlash }} />
+        <script dangerouslySetInnerHTML={{ __html: noFlash + stackShieldBootstrap }} />
       </body>
     </html>
   );

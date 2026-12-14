@@ -4,19 +4,47 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import { useTheme } from "next-themes";
 import {
   DEFAULT_SEED,
+  DEFAULT_STUDIO_THEME_ID,
   PRESETS,
   STORAGE_KEY,
+  STUDIO_THEMES,
+  STUDIO_THEME_STORAGE_KEY,
   buildVars,
+  getStudioTheme,
   type PaletteSeed,
+  type StudioThemeId,
 } from "@/lib/palette";
+import {
+  DEFAULT_OVERLAY,
+  OVERLAY_STORAGE_KEY,
+  parseStoredOverlay,
+  type GeoOverlayId,
+} from "@/lib/geo-overlay";
+import {
+  CURSOR_STORAGE_KEY,
+  DEFAULT_CURSOR_ENABLED,
+  parseStoredCursorEnabled,
+} from "@/lib/cursor-engine";
+import { dispatchOverlayWave } from "@/lib/geo-wave-bus";
+import type { OverlayWaveOrigin } from "@/lib/geo-wave";
 
 type PaletteCtx = {
   seed: PaletteSeed;
   presetId: string | null;
+  studioThemeId: StudioThemeId | null;
   setPreset: (id: string) => void;
+  setStudioTheme: (id: StudioThemeId) => void;
   setSeed: (seed: PaletteSeed) => void;
   mode: "light" | "dark";
   toggleMode: () => void;
+  overlay: GeoOverlayId;
+  setOverlay: (next: GeoOverlayId) => void;
+  /** Fires a top-left-to-bottom-right diagonal signature wave on #geo-bg-canvas with zero React re-renders */
+  triggerOverlayWave: (origin: OverlayWaveOrigin) => void;
+  customCursorEnabled: boolean;
+  setCustomCursorEnabled: (enabled: boolean) => void;
+  /** Increments whenever CSS theme tokens update so #geo-bg-canvas syncs immediately */
+  paletteRevision: number;
   mounted: boolean;
 };
 
@@ -28,43 +56,86 @@ export function usePalette() {
   return ctx;
 }
 
-function readStored(): PaletteSeed {
+function readStoredSeed(): PaletteSeed {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_SEED;
     const parsed = JSON.parse(raw);
     if (typeof parsed.hue === "number" && typeof parsed.softness === "number") return parsed;
   } catch {
-    /* corrupt or unavailable storage falls back to the default seed */
+    /* corrupt or unavailable storage falls back to default */
   }
   return DEFAULT_SEED;
+}
+
+function readStoredStudioTheme(): StudioThemeId | null {
+  try {
+    const raw = localStorage.getItem(STUDIO_THEME_STORAGE_KEY);
+    if (raw === "none") return null;
+    if (!raw) return DEFAULT_STUDIO_THEME_ID;
+    const match = getStudioTheme(raw);
+    return match ? match.id : DEFAULT_STUDIO_THEME_ID;
+  } catch {
+    return DEFAULT_STUDIO_THEME_ID;
+  }
+}
+
+function readStoredOverlay(): GeoOverlayId {
+  try {
+    return parseStoredOverlay(localStorage.getItem(OVERLAY_STORAGE_KEY));
+  } catch {
+    return DEFAULT_OVERLAY;
+  }
+}
+
+function readStoredCursorEnabled(): boolean {
+  try {
+    return parseStoredCursorEnabled(localStorage.getItem(CURSOR_STORAGE_KEY));
+  } catch {
+    return DEFAULT_CURSOR_ENABLED;
+  }
 }
 
 export function PaletteProvider({ children }: { children: React.ReactNode }) {
   const { resolvedTheme, setTheme } = useTheme();
   const [seed, setSeedState] = useState<PaletteSeed>(DEFAULT_SEED);
+  const [studioThemeId, setStudioThemeIdState] = useState<StudioThemeId | null>(
+    DEFAULT_STUDIO_THEME_ID,
+  );
+  const [overlay, setOverlayState] = useState<GeoOverlayId>(DEFAULT_OVERLAY);
+  const [customCursorEnabled, setCustomCursorEnabledState] = useState<boolean>(
+    DEFAULT_CURSOR_ENABLED,
+  );
+  const [paletteRevision, setPaletteRevision] = useState(0);
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
-    setSeedState(readStored());
+    setSeedState(readStoredSeed());
+    setStudioThemeIdState(readStoredStudioTheme());
+    setOverlayState(readStoredOverlay());
+    setCustomCursorEnabledState(readStoredCursorEnabled());
     setMounted(true);
   }, []);
 
-  const mode: "light" | "dark" = resolvedTheme === "dark" ? "dark" : "light";
+  const mode: "light" | "dark" = resolvedTheme === "light" ? "light" : "dark";
 
-  // Write the variables onto <html>. Runs on seed change and on mode change.
+  // Write the CSS variables onto <html> and notify #geo-bg-canvas immediately
   useEffect(() => {
     if (!mounted) return;
-    const vars = buildVars(seed, mode);
+    const vars = buildVars(seed, mode, studioThemeId);
     const root = document.documentElement;
     Object.entries(vars).forEach(([k, v]) => root.style.setProperty(k, v));
     root.style.setProperty("--h", String(seed.hue));
-  }, [seed, mode, mounted]);
+    root.dataset.studioTheme = studioThemeId ?? "custom";
+    setPaletteRevision((rev) => rev + 1);
+  }, [seed, mode, studioThemeId, mounted]);
 
   const setSeed = useCallback((next: PaletteSeed) => {
     setSeedState(next);
+    setStudioThemeIdState(null);
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      localStorage.setItem(STUDIO_THEME_STORAGE_KEY, "none");
     } catch {
       /* private mode: theme still applies for this session */
     }
@@ -78,18 +149,105 @@ export function PaletteProvider({ children }: { children: React.ReactNode }) {
     [setSeed],
   );
 
+  const setStudioTheme = useCallback(
+    (id: StudioThemeId) => {
+      const target = getStudioTheme(id);
+      if (!target) return;
+      setStudioThemeIdState(target.id);
+      setSeedState(target.seed);
+      setTheme(target.mode);
+      try {
+        localStorage.setItem(STUDIO_THEME_STORAGE_KEY, target.id);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(target.seed));
+      } catch {
+        /* ignore storage restrictions */
+      }
+    },
+    [setTheme],
+  );
+
+  const setOverlay = useCallback((next: GeoOverlayId) => {
+    setOverlayState(next);
+    try {
+      localStorage.setItem(OVERLAY_STORAGE_KEY, next);
+    } catch {
+      /* ignore storage restrictions */
+    }
+  }, []);
+
+  const setCustomCursorEnabled = useCallback((enabled: boolean) => {
+    setCustomCursorEnabledState(enabled);
+    try {
+      localStorage.setItem(CURSOR_STORAGE_KEY, String(enabled));
+    } catch {
+      /* ignore storage restrictions */
+    }
+  }, []);
+
   const presetId = useMemo(() => {
+    if (studioThemeId) return null;
     const match = PRESETS.find((p) => p.hue === seed.hue && p.softness === seed.softness);
     return match?.id ?? null;
-  }, [seed]);
+  }, [seed, studioThemeId]);
 
   const toggleMode = useCallback(() => {
-    setTheme(mode === "dark" ? "light" : "dark");
-  }, [mode, setTheme]);
+    const nextMode = mode === "dark" ? "light" : "dark";
+    setTheme(nextMode);
+    // Keep studio theme in sync if toggling between dark and light directly
+    if (nextMode === "light" && studioThemeId && studioThemeId !== "minimal-light") {
+      setStudioThemeIdState("minimal-light");
+      setSeedState(STUDIO_THEMES[3].seed);
+      try {
+        localStorage.setItem(STUDIO_THEME_STORAGE_KEY, "minimal-light");
+      } catch {}
+    } else if (nextMode === "dark" && studioThemeId === "minimal-light") {
+      setStudioThemeIdState("dark-obsidian");
+      setSeedState(STUDIO_THEMES[0].seed);
+      try {
+        localStorage.setItem(STUDIO_THEME_STORAGE_KEY, "dark-obsidian");
+      } catch {}
+    }
+  }, [mode, setTheme, studioThemeId]);
+
+  const triggerOverlayWave = useCallback((origin: OverlayWaveOrigin) => {
+    dispatchOverlayWave(origin);
+  }, []);
 
   const value = useMemo(
-    () => ({ seed, presetId, setPreset, setSeed, mode, toggleMode, mounted }),
-    [seed, presetId, setPreset, setSeed, mode, toggleMode, mounted],
+    () => ({
+      seed,
+      presetId,
+      studioThemeId,
+      setPreset,
+      setStudioTheme,
+      setSeed,
+      mode,
+      toggleMode,
+      overlay,
+      setOverlay,
+      triggerOverlayWave,
+      customCursorEnabled,
+      setCustomCursorEnabled,
+      paletteRevision,
+      mounted,
+    }),
+    [
+      seed,
+      presetId,
+      studioThemeId,
+      setPreset,
+      setStudioTheme,
+      setSeed,
+      mode,
+      toggleMode,
+      overlay,
+      setOverlay,
+      triggerOverlayWave,
+      customCursorEnabled,
+      setCustomCursorEnabled,
+      paletteRevision,
+      mounted,
+    ],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

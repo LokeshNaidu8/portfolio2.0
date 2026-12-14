@@ -1,0 +1,650 @@
+"use client";
+
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import gsap from "gsap";
+import { ArrowUpRight } from "lucide-react";
+import { usePalette } from "@/components/theme/theme-context";
+import { ThemeStudio } from "@/components/theme/theme-studio";
+import { TransitionLink } from "@/components/transition/transition-link";
+import { useTransitionRouter } from "@/components/transition/transition-provider";
+import { evaluateNavbarScroll, type NavbarScrollState } from "@/lib/navbar-scroll";
+import {
+  NAVBAR_ROUTES,
+  computeMagneticOffset,
+  computeScrollProgress,
+  resolveShortcutRoute,
+} from "@/lib/navbar-telemetry";
+import { SITE } from "@/lib/site";
+
+const RING_RADIUS = 23;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+
+/**
+ * Developer-Engineered "Kinetic Command Compass" Navbar.
+ *
+ * Signature engineering touches that set it apart from conventional navbars:
+ * - Precision Orbital Scroll-Dial Trigger: live SVG scroll-progress ring updated via DOM ref
+ *   (zero React re-renders per scroll pixel) + magnetic pointer pull + morphing aperture icon.
+ * - Asymmetric Split-Plane Command Deck (Desktop): unfolds directly from the dial's origin via
+ *   pure GPU `transform` + `opacity` (zero clip-path lag), featuring a cursor-following refractive
+ *   spotlight, a gliding Vernier active/hover rail, kinetic dual-layer slot-roll typography, a live
+ *   single-line route preview stage, and full keyboard navigation (`Cmd/Ctrl+K`, `1-5`, `Esc`).
+ * - Mobile (< 768px): opens strictly on manual tap (never auto-opens on scroll) into a crisp
+ *   numbered architectural sheet with >= 48px touch targets.
+ */
+export function MorphingGlassNavbar() {
+  const pathname = usePathname();
+  const router = useRouter();
+  const { navigate } = useTransitionRouter();
+  const { triggerOverlayWave } = usePalette();
+  const ringGradId = useId();
+
+  const [isOpen, setIsOpen] = useState(false);
+  const [isDesktop, setIsDesktop] = useState(true);
+  const [hoveredHref, setHoveredHref] = useState<string | null>(null);
+  const [sliderBox, setSliderBox] = useState<{ left: number; width: number; ready: boolean }>({
+    left: 0,
+    width: 0,
+    ready: false,
+  });
+
+  const isDesktopRef = useRef(true);
+  const scrollState = useRef<NavbarScrollState>({ lastY: 0, lastToggleAt: 0 });
+  const containerRef = useRef<HTMLDivElement>(null);
+  const deckRef = useRef<HTMLElement>(null);
+  const dialBtnRef = useRef<HTMLButtonElement>(null);
+  const brandRef = useRef<HTMLAnchorElement>(null);
+  const brandPulseRef = useRef<gsap.core.Timeline | null>(null);
+  const ringProgressRef = useRef<SVGCircleElement>(null);
+  const itemRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  const activeRoute =
+    NAVBAR_ROUTES.find((r) => r.href === pathname) ?? NAVBAR_ROUTES[0];
+  const focusedRoute =
+    NAVBAR_ROUTES.find((r) => r.href === (hoveredHref ?? activeRoute.href)) ?? activeRoute;
+
+  // Measure the active or hovered link inside the desktop Vernier track so the rail glides smoothly
+  const syncVernierSlider = useCallback(
+    (targetHref: string) => {
+      if (!isDesktopRef.current) return;
+      const el = itemRefs.current[targetHref];
+      if (!el) return;
+      setSliderBox({
+        left: el.offsetLeft,
+        width: el.offsetWidth,
+        ready: true,
+      });
+    },
+    [],
+  );
+
+  // Sync slider position whenever open state, active route, hovered item, or breakpoint changes
+  useLayoutEffect(() => {
+    if (!isDesktop) return;
+    syncVernierSlider(hoveredHref ?? activeRoute.href);
+  }, [activeRoute.href, hoveredHref, isDesktop, isOpen, syncVernierSlider]);
+
+  // Track desktop vs mobile breakpoint with a single cached matchMedia listener
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 768px)");
+    const sync = () => {
+      isDesktopRef.current = mq.matches;
+      setIsDesktop(mq.matches);
+    };
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+
+  // Close menu & clear hover preview cleanly after route commit
+  useEffect(() => {
+    setIsOpen(false);
+    setHoveredHref(null);
+  }, [pathname]);
+
+  // Passive scroll listener: updates SVG scroll ring via direct DOM ref + evaluates auto-open/tuck
+  useEffect(() => {
+    scrollState.current = { lastY: window.scrollY, lastToggleAt: 0 };
+    let rafPending = false;
+
+    const updateScrollRing = () => {
+      rafPending = false;
+      const circle = ringProgressRef.current;
+      if (!circle) return;
+      const progress = computeScrollProgress(
+        window.scrollY,
+        document.documentElement.scrollHeight,
+        window.innerHeight,
+      );
+      const offset = RING_CIRCUMFERENCE * (1 - progress);
+      circle.style.strokeDashoffset = offset.toFixed(2);
+    };
+
+    updateScrollRing();
+
+    const onScroll = () => {
+      if (!rafPending) {
+        rafPending = true;
+        window.requestAnimationFrame(updateScrollRing);
+      }
+
+      const { action, nextState } = evaluateNavbarScroll(
+        scrollState.current,
+        window.scrollY,
+        performance.now(),
+        { allowAutoOpen: false },
+      );
+      scrollState.current = nextState;
+      if (action === "close") setIsOpen(false);
+    };
+
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", updateScrollRing, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", updateScrollRing);
+    };
+  }, [pathname]);
+
+  // Keyboard craft: Cmd/Ctrl+K toggles deck anywhere; while open, keys 1-5 jump & Esc closes
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inEditable =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable);
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setIsOpen((prev) => !prev);
+        return;
+      }
+
+      if (!isOpen || inEditable) return;
+
+      if (e.key === "Escape") {
+        setIsOpen(false);
+        return;
+      }
+
+      if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+        const href = resolveShortcutRoute(e.key);
+        if (href) {
+          e.preventDefault();
+          setIsOpen(false);
+          if (href !== pathname) {
+            navigate(href);
+          }
+        }
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, navigate, pathname]);
+
+  // Click outside closes the unfolded Command Compass cleanly
+  useEffect(() => {
+    if (!isOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setIsOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
+  }, [isOpen]);
+
+  // Direct DOM pointer spotlight inside desktop deck (zero React re-renders)
+  const handleDeckPointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    const deck = deckRef.current;
+    if (!deck) return;
+    const rect = deck.getBoundingClientRect();
+    deck.style.setProperty("--nav-mx", `${(e.clientX - rect.left).toFixed(1)}px`);
+    deck.style.setProperty("--nav-my", `${(e.clientY - rect.top).toFixed(1)}px`);
+  };
+
+  // Tactile magnetic pull on desktop scroll-dial button
+  const handleDialPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!isDesktopRef.current || !dialBtnRef.current) return;
+    const rect = dialBtnRef.current.getBoundingClientRect();
+    const { x, y } = computeMagneticOffset(
+      e.clientX,
+      e.clientY,
+      rect.left + rect.width / 2,
+      rect.top + rect.height / 2,
+      5,
+    );
+    dialBtnRef.current.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+  };
+
+  const handleDialPointerLeave = () => {
+    if (dialBtnRef.current) {
+      dialBtnRef.current.style.transform = "translate3d(0, 0, 0)";
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      brandPulseRef.current?.kill();
+    };
+  }, []);
+
+  const handleBrandClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+    e.preventDefault();
+
+    if (pathname === "/") {
+      const target = brandRef.current ?? e.currentTarget;
+      const rect = target.getBoundingClientRect();
+      triggerOverlayWave({
+        x: rect.left + rect.width * 0.42,
+        y: rect.top + rect.height * 0.5,
+      });
+
+      // Tactile GSAP micro-pulse (0.96 -> 1.03 -> 1 over 0.3s) + subtle accent glow
+      // Drive CSS variable glow via a numeric proxy so GSAP never parses hsl(var(...)) strings
+      brandPulseRef.current?.kill();
+      const glow = { v: 0 };
+      const applyGlow = () => {
+        if (glow.v <= 0.01) {
+          target.style.boxShadow = "";
+          target.style.textShadow = "";
+          return;
+        }
+        const blur = (24 * glow.v).toFixed(1);
+        const textBlur = (14 * glow.v).toFixed(1);
+        target.style.boxShadow = `0 0 ${blur}px hsl(var(--accent) / ${(0.36 * glow.v).toFixed(3)}), 0 0 0 1px hsl(var(--accent) / ${(0.45 * glow.v).toFixed(3)})`;
+        target.style.textShadow = `0 0 ${textBlur}px hsl(var(--accent) / ${(0.42 * glow.v).toFixed(3)})`;
+      };
+
+      const tl = gsap.timeline({
+        onUpdate: applyGlow,
+        onComplete: () => {
+          glow.v = 0;
+          applyGlow();
+          gsap.set(target, { clearProps: "transform" });
+        },
+      });
+      tl.to(target, {
+        scale: 0.96,
+        duration: 0.08,
+        ease: "power2.out",
+      })
+        .to(
+          glow,
+          {
+            v: 1,
+            duration: 0.14,
+            ease: "power2.out",
+          },
+          0.04,
+        )
+        .to(
+          target,
+          {
+            scale: 1.03,
+            duration: 0.11,
+            ease: "power2.out",
+          },
+          0.08,
+        )
+        .to(
+          target,
+          {
+            scale: 1,
+            duration: 0.11,
+            ease: "power2.inOut",
+          },
+          0.19,
+        )
+        .to(
+          glow,
+          {
+            v: 0,
+            duration: 0.16,
+            ease: "power2.out",
+          },
+          0.18,
+        );
+      brandPulseRef.current = tl;
+      return;
+    }
+
+    setIsOpen(false);
+    navigate("/");
+  };
+
+  return (
+    <header className="pointer-events-none fixed inset-x-0 top-0 z-50">
+      <div className="shell flex items-start justify-between pt-3.5 sm:pt-5">
+        {/* Left Anchor: Clean single-line wordmark (Wave trigger on Home) + Theme Studio */}
+        <div className="pointer-events-auto flex items-center gap-2">
+          <a
+            ref={brandRef}
+            href="/"
+            data-cursor="highlight"
+            data-testid="brand-wave-trigger"
+            onMouseEnter={() => {
+              if (pathname !== "/") router.prefetch("/");
+            }}
+            onFocus={() => {
+              if (pathname !== "/") router.prefetch("/");
+            }}
+            onClick={handleBrandClick}
+            className="glass-nav group relative flex h-11 cursor-pointer items-center rounded-full px-4 font-display text-base font-bold tracking-tight text-ink transition-colors duration-150 whitespace-nowrap shrink-0 sm:h-12 sm:px-5 sm:text-lg"
+          >
+            <span className="nav-slot-label">
+              <span>
+                {SITE.name}
+                <span className="text-accent">.</span>
+              </span>
+              <span aria-hidden="true" className="text-accent">
+                {SITE.name}
+                <span className="text-ink">.</span>
+              </span>
+            </span>
+          </a>
+          <ThemeStudio />
+        </div>
+
+        {/* Right Anchor: Kinetic Command Compass + Orbital Scroll-Dial Trigger */}
+        <div
+          ref={containerRef}
+          className="pointer-events-auto relative flex items-start justify-end"
+        >
+          {isDesktop ? (
+            /* DESKTOP: Split-Plane Kinetic Command Deck unfolding from the Orbital Dial */
+            <nav
+              ref={deckRef}
+              aria-label="Primary navigation"
+              aria-hidden={!isOpen}
+              onPointerMove={handleDeckPointerMove}
+              onPointerLeave={() => setHoveredHref(null)}
+              style={{
+                transformOrigin: "calc(100% - 26px) 26px",
+                transform: isOpen
+                  ? "translate3d(0, 0, 0) scale(1, 1)"
+                  : "translate3d(10px, -4px, 0) scale(0.14, 0.44)",
+                opacity: isOpen ? 1 : 0,
+                visibility: isOpen ? "visible" : "hidden",
+                transition: isOpen
+                  ? "transform 280ms cubic-bezier(0.22, 1.12, 0.36, 1), opacity 170ms ease-out, visibility 0ms linear 0ms"
+                  : "transform 180ms cubic-bezier(0.4, 0, 0.2, 1), opacity 130ms ease-in, visibility 0ms linear 185ms",
+              }}
+              className={`glass-nav glass-nav-panel nav-compass-deck absolute right-0 top-0 flex flex-col overflow-hidden rounded-[26px] ${
+                isOpen ? "pointer-events-auto" : "pointer-events-none"
+              }`}
+            >
+              {/* Top Refractive Hairline Beam */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-accent/60 to-transparent"
+              />
+
+              {/* Row 1: Vernier Sliding Rail + 5 Kinetic Slot-Roll Route Links */}
+              <div className="relative flex h-[52px] items-center pl-2.5 pr-[62px]">
+                <div className="relative flex items-center gap-0.5">
+                  {/* Gliding Vernier Caliper Active/Hover Indicator */}
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      transform: `translate3d(${sliderBox.left}px, 0, 0)`,
+                      width: `${sliderBox.width}px`,
+                      opacity: sliderBox.ready && isOpen ? 1 : 0,
+                      transition:
+                        "transform 240ms cubic-bezier(0.22, 1.08, 0.36, 1), width 240ms cubic-bezier(0.22, 1.08, 0.36, 1), opacity 160ms ease",
+                    }}
+                    className="pointer-events-none absolute inset-y-0 left-0 rounded-full border border-accent/25 bg-accent/12 dark:bg-accent/18"
+                  >
+                    <span className="absolute inset-x-3 bottom-0 h-[2px] rounded-full bg-gradient-to-r from-accent via-accent-2 to-accent-3" />
+                  </div>
+
+                  {NAVBAR_ROUTES.map((item, index) => {
+                    const active = pathname === item.href;
+                    const delayMs = isOpen ? (NAVBAR_ROUTES.length - 1 - index) * 20 : 0;
+                    return (
+                      <div
+                        key={item.href}
+                        ref={(node) => {
+                          itemRefs.current[item.href] = node;
+                        }}
+                        style={{
+                          transform: isOpen ? "translate3d(0, 0, 0)" : "translate3d(10px, 0, 0)",
+                          opacity: isOpen ? 1 : 0,
+                          transition: isOpen
+                            ? `transform 230ms cubic-bezier(0.22, 1.1, 0.36, 1) ${delayMs}ms, opacity 150ms ease-out ${delayMs}ms`
+                            : "transform 110ms ease-in 0ms, opacity 90ms ease-in 0ms",
+                        }}
+                      >
+                        <TransitionLink
+                          href={item.href}
+                          tabIndex={isOpen ? 0 : -1}
+                          aria-current={active ? "page" : undefined}
+                          onMouseEnter={() => setHoveredHref(item.href)}
+                          onFocus={() => setHoveredHref(item.href)}
+                          onClick={() => setIsOpen(false)}
+                          className={`group relative z-10 flex h-9 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors duration-150 whitespace-nowrap shrink-0 ${
+                            active ? "text-ink font-semibold" : "text-ink/75 hover:text-ink"
+                          }`}
+                        >
+                          <span
+                            className={`font-mono text-[10px] tabular-nums transition-colors duration-150 ${
+                              active
+                                ? "text-accent font-semibold"
+                                : "text-muted group-hover:text-accent"
+                            }`}
+                          >
+                            {item.index}
+                          </span>
+                          <span className="nav-slot-label">
+                            <span>{item.label}</span>
+                            <span aria-hidden="true" className="text-accent font-semibold">
+                              {item.label}
+                            </span>
+                          </span>
+                        </TransitionLink>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Row 2: Live Architectural Route Preview & Keyboard Craft Strip */}
+              <div className="flex items-center justify-between gap-6 border-t border-line/70 px-4 py-2 text-[11px]">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="font-mono font-semibold text-accent whitespace-nowrap shrink-0">
+                    {focusedRoute.href}
+                  </span>
+                  <span aria-hidden="true" className="text-line">
+                    /
+                  </span>
+                  <span className="truncate text-muted">{focusedRoute.preview}</span>
+                </div>
+
+                <div className="flex items-center gap-2 font-mono text-[10px] text-muted whitespace-nowrap shrink-0">
+                  <span>1–5 jump</span>
+                  <span aria-hidden="true">·</span>
+                  <span>⌘K</span>
+                  <span aria-hidden="true">·</span>
+                  <span>Esc</span>
+                </div>
+              </div>
+            </nav>
+          ) : (
+            /* MOBILE (< 768px): Tactile Architectural Index Sheet (manual tap ONLY) */
+            <nav
+              aria-label="Mobile navigation"
+              aria-hidden={!isOpen}
+              style={{
+                transformOrigin: "calc(100% - 26px) 26px",
+                transform: isOpen
+                  ? "translate3d(0, 0, 0) scale(1)"
+                  : "translate3d(6px, -6px, 0) scale(0.18)",
+                opacity: isOpen ? 1 : 0,
+                visibility: isOpen ? "visible" : "hidden",
+                transition: isOpen
+                  ? "transform 260ms cubic-bezier(0.22, 1.12, 0.36, 1), opacity 160ms ease-out, visibility 0ms linear 0ms"
+                  : "transform 175ms cubic-bezier(0.4, 0, 0.2, 1), opacity 125ms ease-in, visibility 0ms linear 180ms",
+              }}
+              className={`glass-nav glass-nav-panel nav-compass-deck absolute right-0 top-0 flex w-[min(312px,calc(100vw-2rem))] flex-col overflow-hidden rounded-[26px] p-2.5 pt-[60px] ${
+                isOpen ? "pointer-events-auto" : "pointer-events-none"
+              }`}
+            >
+              <div className="mb-1.5 flex items-center justify-between px-3 pb-1.5 border-b border-line/70">
+                <span className="font-mono text-[10px] tracking-[0.14em] text-muted uppercase">
+                  Directory
+                </span>
+                <span className="font-mono text-[10px] text-accent">
+                  {activeRoute.index} / 05
+                </span>
+              </div>
+
+              <div className="flex flex-col gap-1">
+                {NAVBAR_ROUTES.map((item, index) => {
+                  const active = pathname === item.href;
+                  const delayMs = isOpen ? index * 24 : 0;
+                  return (
+                    <div
+                      key={item.href}
+                      style={{
+                        transform: isOpen ? "translate3d(0, 0, 0)" : "translate3d(0, -6px, 0)",
+                        opacity: isOpen ? 1 : 0,
+                        transition: isOpen
+                          ? `transform 220ms cubic-bezier(0.22, 1.1, 0.36, 1) ${delayMs}ms, opacity 145ms ease-out ${delayMs}ms`
+                          : "transform 100ms ease-in 0ms, opacity 85ms ease-in 0ms",
+                      }}
+                    >
+                      <TransitionLink
+                        href={item.href}
+                        tabIndex={isOpen ? 0 : -1}
+                        aria-current={active ? "page" : undefined}
+                        onClick={() => setIsOpen(false)}
+                        className={`flex min-h-[50px] items-center justify-between gap-3 rounded-2xl px-3.5 py-2 transition-colors duration-150 ${
+                          active
+                            ? "bg-accent/14 text-ink ring-1 ring-accent/30"
+                            : "text-ink/85 hover:bg-ink/5 hover:text-ink"
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-baseline gap-2.5">
+                          <span
+                            className={`font-mono text-[11px] tabular-nums shrink-0 ${
+                              active ? "font-semibold text-accent" : "text-muted"
+                            }`}
+                          >
+                            {item.index}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="truncate text-sm font-semibold leading-tight">
+                              {item.label}
+                            </div>
+                            <div className="mt-0.5 truncate text-[11px] text-muted">
+                              {item.preview}
+                            </div>
+                          </div>
+                        </div>
+                        <ArrowUpRight
+                          className={`h-4 w-4 shrink-0 transition-transform ${
+                            active ? "text-accent" : "text-muted/60"
+                          }`}
+                        />
+                      </TransitionLink>
+                    </div>
+                  );
+                })}
+              </div>
+            </nav>
+          )}
+
+          {/* Orbital Scroll-Dial Trigger Button (anchored flush at right-0 top-0) */}
+          <button
+            ref={dialBtnRef}
+            type="button"
+            data-testid="nav-dial-trigger"
+            onClick={() => setIsOpen((prev) => !prev)}
+            onPointerMove={handleDialPointerMove}
+            onPointerLeave={handleDialPointerLeave}
+            aria-label={isOpen ? "Close navigation menu" : "Open navigation menu"}
+            aria-expanded={isOpen}
+            style={{
+              transition: "transform 180ms cubic-bezier(0.16, 1, 0.3, 1)",
+            }}
+            className="glass-nav relative z-20 flex h-[52px] w-[52px] cursor-pointer items-center justify-center rounded-full text-ink active:scale-95 focus-visible:outline-none"
+          >
+            <span className="sr-only">{isOpen ? "Close menu" : "Open menu"}</span>
+
+            {/* Live SVG Scroll-Progress Telemetry Ring (DOM-ref driven, zero React re-renders) */}
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 52 52"
+              className="pointer-events-none absolute inset-0 h-full w-full -rotate-90"
+            >
+              <defs>
+                <linearGradient id={ringGradId} x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor="hsl(var(--accent))" />
+                  <stop offset="55%" stopColor="hsl(var(--accent-2))" />
+                  <stop offset="100%" stopColor="hsl(var(--accent-3))" />
+                </linearGradient>
+              </defs>
+              {/* Subtle precision track */}
+              <circle
+                cx="26"
+                cy="26"
+                r={RING_RADIUS}
+                fill="none"
+                stroke="hsl(var(--line) / 0.55)"
+                strokeWidth="1.5"
+              />
+              {/* Active scroll-depth arc */}
+              <circle
+                ref={ringProgressRef}
+                cx="26"
+                cy="26"
+                r={RING_RADIUS}
+                fill="none"
+                stroke={`url(#${ringGradId})`}
+                strokeWidth="2.25"
+                strokeLinecap="round"
+                strokeDasharray={RING_CIRCUMFERENCE}
+                strokeDashoffset={RING_CIRCUMFERENCE}
+              />
+            </svg>
+
+            {/* Morphing Kinetic Aperture Icon */}
+            <span className="relative flex h-5 w-5 items-center justify-center">
+              <span
+                style={{
+                  transform: isOpen
+                    ? "translate3d(0, 0, 0) rotate(45deg)"
+                    : "translate3d(-2px, -5.5px, 0) rotate(0deg)",
+                  transition: "transform 220ms cubic-bezier(0.22, 1.15, 0.36, 1)",
+                }}
+                className="absolute h-[2px] w-[18px] rounded-full bg-ink will-change-transform"
+              />
+              <span
+                style={{
+                  transform: isOpen ? "scaleX(0) rotate(90deg)" : "scaleX(1) rotate(0deg)",
+                  opacity: isOpen ? 0 : 1,
+                  transition: "transform 160ms ease, opacity 140ms ease",
+                }}
+                className="absolute h-[2px] w-[12px] translate-x-[2px] rounded-full bg-accent will-change-transform"
+              />
+              <span
+                style={{
+                  transform: isOpen
+                    ? "translate3d(0, 0, 0) rotate(-45deg)"
+                    : "translate3d(1px, 5.5px, 0) rotate(0deg)",
+                  transition: "transform 220ms cubic-bezier(0.22, 1.15, 0.36, 1)",
+                }}
+                className="absolute h-[2px] w-[18px] rounded-full bg-ink will-change-transform"
+              />
+            </span>
+          </button>
+        </div>
+      </div>
+    </header>
+  );
+}

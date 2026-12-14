@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Star } from "lucide-react";
 import {
   Button,
   Modal,
@@ -11,10 +12,20 @@ import {
   Tooltip,
   useDisclosure,
 } from "@heroui/react";
-import { accentInk, PRESETS, SOFTNESS_MAX, SOFTNESS_MIN, swatch, tint } from "@/lib/palette";
+import {
+  accentInk,
+  PRESETS,
+  SOFTNESS_MAX,
+  SOFTNESS_MIN,
+  STUDIO_THEMES,
+  swatch,
+  swatchGradient,
+  tint,
+} from "@/lib/palette";
+import { GEO_OVERLAYS } from "@/lib/geo-overlay";
 import { usePalette } from "@/components/theme/theme-context";
+import { pauseSmoothScroll, resumeSmoothScroll } from "@/lib/scroll-bus";
 
-/** HeroUI slider, restyled to sit on a gradient rail instead of its own track. */
 function RailSlider({
   label,
   hint,
@@ -36,7 +47,7 @@ function RailSlider({
     <div className="space-y-2">
       <div className="flex items-baseline justify-between">
         <span className="eyebrow">{label}</span>
-        <span className="font-mono text-[11px] text-muted">{hint}</span>
+        <span className="font-mono text-xs tabular-nums text-muted">{hint}</span>
       </div>
       <Slider
         aria-label={label}
@@ -60,37 +71,62 @@ function RailSlider({
 }
 
 export function ThemeStudio() {
-  const { seed, setSeed, presetId, setPreset, mode, toggleMode, mounted } = usePalette();
+  const {
+    seed,
+    setSeed,
+    presetId,
+    setPreset,
+    studioThemeId,
+    setStudioTheme,
+    overlay,
+    setOverlay,
+    customCursorEnabled,
+    setCustomCursorEnabled,
+    mode,
+    toggleMode,
+    mounted,
+  } = usePalette();
   const { isOpen, onOpen, onClose } = useDisclosure();
   const [tab, setTab] = useState<"presets" | "custom">("presets");
 
-  // Pause Lenis background scroll while the modal is open so touch/wheel scroll
-  // inside the modal body works smoothly on mobile and desktop.
   useEffect(() => {
     if (isOpen) {
-      window.__lenis?.stop();
+      pauseSmoothScroll();
     } else {
-      window.__lenis?.start();
+      resumeSmoothScroll();
     }
     return () => {
-      window.__lenis?.start();
+      resumeSmoothScroll();
     };
   }, [isOpen]);
 
+  const activeStudioTheme = STUDIO_THEMES.find((t) => t.id === studioThemeId);
+  const activePreset = PRESETS.find((p) => p.id === presetId);
+  const triggerLabel = activeStudioTheme?.shortName ?? activePreset?.name ?? "Custom";
+
   return (
     <>
-      <Tooltip content="Theme" placement="left" delay={300} closeDelay={0}>
+      <Tooltip content="Theme & Overlay Studio" placement="bottom" delay={250} closeDelay={0}>
         <button
+          type="button"
           onClick={onOpen}
           aria-label="Open theme settings"
-          className="group flex h-9 items-center gap-2 rounded-full border border-line bg-surface px-3 transition-colors hover:border-ink/40"
+          className="glass-nav group flex h-11 items-center gap-2 rounded-full px-3 transition-transform hover:scale-[1.03] active:scale-[0.98] sm:h-12 sm:px-3.5"
         >
           <span
-            className="h-3.5 w-3.5 rounded-full border border-ink/15"
-            style={{ background: mounted ? swatch(seed) : undefined }}
+            className="h-4 w-4 rounded-full border border-white/40 shadow-sm"
+            style={{
+              background: mounted
+                ? activeStudioTheme
+                  ? activeStudioTheme.preview
+                  : activePreset
+                    ? swatchGradient(activePreset)
+                    : swatch(seed)
+                : undefined,
+            }}
           />
-          <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-muted group-hover:text-ink">
-            {mounted ? (presetId ? PRESETS.find((p) => p.id === presetId)!.name : "Custom") : "Theme"}
+          <span className="hidden font-mono text-xs font-medium text-ink/85 group-hover:text-ink sm:inline whitespace-nowrap">
+            {mounted ? triggerLabel : "Theme"}
           </span>
         </button>
       </Tooltip>
@@ -105,23 +141,26 @@ export function ThemeStudio() {
         hideCloseButton
         classNames={{
           wrapper: "z-[80] items-center justify-center p-3 sm:p-6 overflow-hidden",
-          backdrop: "z-[79] bg-ink/25",
-          base: "m-0 w-full max-w-[calc(100vw-1.5rem)] sm:max-w-lg max-h-[85dvh] flex flex-col border border-line bg-surface text-ink rounded-none shadow-xl",
-          header: "shrink-0 border-b border-line px-4 py-4 sm:px-6 sm:pt-6 sm:pb-4",
-          body: "flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:pb-7 sm:pt-5",
+          backdrop: "z-[79] bg-ink/30",
+          base: "m-0 w-full max-w-[calc(100vw-1.5rem)] sm:max-w-lg max-h-[85dvh] flex flex-col border border-line bg-surface text-ink rounded-2xl shadow-2xl",
+          header: "shrink-0 border-b border-line px-4 py-4 sm:px-6 sm:pt-5 sm:pb-4",
+          body: "flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:pb-6 sm:pt-5",
         }}
       >
         <ModalContent>
           <ModalHeader className="flex items-start justify-between gap-4">
             <div className="min-w-0">
-              <h2 className="font-display text-xl tracking-tight sm:text-2xl">Theme</h2>
+              <h2 className="font-display text-xl font-bold tracking-tight sm:text-2xl">
+                Color &amp; Surface Studio
+              </h2>
               <p className="mt-1 text-xs leading-snug text-muted sm:text-sm">
-                Saturation is capped, so every palette stays pastel.
+                Switch architectural themes, vibrant palettes, and live geometric canvas overlays.
               </p>
             </div>
             <button
+              type="button"
               onClick={onClose}
-              className="eyebrow shrink-0 border border-line px-3 py-2 hover:border-ink hover:text-ink"
+              className="shrink-0 rounded-xl border border-line px-3 py-2 text-xs font-medium text-ink transition-colors hover:border-accent hover:text-accent-text"
               aria-label="Close theme settings"
             >
               Close
@@ -129,50 +168,147 @@ export function ThemeStudio() {
           </ModalHeader>
 
           <ModalBody data-lenis-prevent>
-            {/* Light / dark ------------------------------------------------ */}
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4 sm:mb-5">
-              <span className="eyebrow">Appearance</span>
-              <div className="flex gap-1 rounded-full border border-line p-1">
-                {(["light", "dark"] as const).map((m) => (
-                  <button
-                    key={m}
-                    onClick={() => mode !== m && toggleMode()}
-                    className={`rounded-full px-3.5 py-1.5 font-mono text-[11px] uppercase tracking-[0.14em] transition-colors sm:px-4 ${
-                      mode === m ? "bg-accent text-accent-ink" : "text-muted hover:text-ink"
+            {/* Appearance & Custom Cursor Quick Controls */}
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
+              <div className="flex items-center gap-3">
+                <span className="text-xs font-medium text-muted">Appearance</span>
+                <div className="flex gap-1 rounded-xl border border-line p-1">
+                  {(["light", "dark"] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => mode !== m && toggleMode()}
+                      className={`rounded-lg px-3.5 py-1.5 text-xs font-medium capitalize transition-colors ${
+                        mode === m ? "bg-accent text-accent-ink" : "text-muted hover:text-ink"
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2.5">
+                <span className="text-xs font-medium text-muted">Custom Cursor</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={customCursorEnabled}
+                  aria-label="Toggle custom cursor in color studio"
+                  onClick={() => setCustomCursorEnabled(!customCursorEnabled)}
+                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                    customCursorEnabled ? "border-accent bg-accent" : "border-line bg-bg/80"
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 rounded-full bg-surface shadow-sm transition-transform duration-200 ${
+                      customCursorEnabled ? "translate-x-[22px]" : "translate-x-[3px]"
                     }`}
-                  >
-                    {m}
-                  </button>
-                ))}
+                  />
+                </button>
               </div>
             </div>
 
-            {/* Tabs -------------------------------------------------------- */}
-            <div className="mb-4 inline-flex w-fit gap-1 rounded-full border border-line p-1 sm:mb-5">
-              {(["presets", "custom"] as const).map((t) => (
-                <button
-                  key={t}
-                  onClick={() => setTab(t)}
-                  aria-pressed={tab === t}
-                  className={`eyebrow rounded-full px-3.5 py-1.5 transition-colors sm:px-4 ${
-                    tab === t ? "bg-accent text-accent-ink" : "text-muted hover:text-ink"
-                  }`}
-                >
-                  {t}
-                </button>
-              ))}
+            <div className="mb-5 border-b border-line pb-4">
+              <span className="mb-2 block text-xs font-medium text-muted">
+                Geometric Background Overlay
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {GEO_OVERLAYS.map((item) => {
+                  const active = overlay === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setOverlay(item.id)}
+                      className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                        active
+                          ? "border-accent bg-accent text-accent-ink"
+                          : "border-line text-muted hover:border-ink/40 hover:text-ink"
+                      }`}
+                    >
+                      {item.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Signature Architectural Themes */}
+            <div className="mb-5">
+              <span className="mb-2 block text-xs font-medium text-muted">Studio Themes</span>
+              <div className="grid grid-cols-2 gap-2">
+                {STUDIO_THEMES.map((theme) => {
+                  const active = studioThemeId === theme.id;
+                  return (
+                    <button
+                      key={theme.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setStudioTheme(theme.id)}
+                      className={`flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition-colors ${
+                        active
+                          ? "border-accent bg-accent/12 text-ink"
+                          : "border-line hover:border-ink/40"
+                      }`}
+                    >
+                      <span
+                        className="h-7 w-7 shrink-0 rounded-lg border border-white/20"
+                        style={{ background: theme.preview }}
+                      />
+                      <span className="min-w-0">
+                        <span className="block truncate text-xs font-semibold text-ink">
+                          {theme.name}
+                        </span>
+                        <span className="block truncate text-[10px] text-muted capitalize">
+                          {theme.mode} canvas
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex w-fit gap-1 rounded-xl border border-line p-1">
+                {(["presets", "custom"] as const).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setTab(t)}
+                    aria-pressed={tab === t}
+                    className={`rounded-lg px-3.5 py-1.5 text-xs font-medium capitalize transition-colors ${
+                      tab === t ? "bg-accent text-accent-ink" : "text-muted hover:text-ink"
+                    }`}
+                  >
+                    {t === "presets" ? "12 Color Palettes" : "Custom"}
+                  </button>
+                ))}
+              </div>
+
+              {tab === "presets" && (
+                <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium text-muted">
+                  <Star className="h-3 w-3 fill-amber-400 text-amber-500" aria-hidden />
+                  <span>Best Pick</span>
+                </span>
+              )}
             </div>
 
             {tab === "presets" ? (
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                 {PRESETS.map((p) => {
                   const active = presetId === p.id;
                   const color = accentInk(p, mode);
                   return (
                     <button
                       key={p.id}
+                      type="button"
                       onClick={() => setPreset(p.id)}
                       aria-pressed={active}
+                      aria-label={p.recommended ? `${p.name} — Best Pick theme` : p.name}
+                      data-recommended={p.recommended ? "true" : undefined}
                       style={
                         active
                           ? {
@@ -182,46 +318,43 @@ export function ThemeStudio() {
                             }
                           : undefined
                       }
-                      className={`group flex flex-col gap-2 border p-2.5 text-left transition-colors sm:gap-3 sm:p-3 ${
+                      className={`group flex flex-col gap-2 rounded-xl border p-2.5 text-left transition-colors sm:p-3 ${
                         active ? "" : "border-line hover:border-ink/40"
                       }`}
                     >
                       <span
-                        className="h-8 w-full border border-ink/10 sm:h-12"
-                        style={{ background: swatch(p) }}
-                      />
-                      <span className="relative block pr-5">
+                        className="relative block h-9 w-full overflow-hidden rounded-lg sm:h-11"
+                        style={{ background: swatchGradient(p) }}
+                      >
+                        {p.recommended && (
+                          <span
+                            title="Best Pick — Recommended Theme"
+                            className="absolute right-1.5 top-1.5 inline-flex items-center gap-1 rounded-md bg-black/55 px-1.5 py-0.5 text-[10px] font-semibold leading-none tracking-tight text-amber-200 shadow-sm backdrop-blur-md"
+                          >
+                            <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-400" aria-hidden />
+                            <span>Best Pick</span>
+                          </span>
+                        )}
+                      </span>
+                      <span className="block">
                         <span
-                          className="block text-sm font-medium"
+                          className="flex items-center gap-1 text-sm font-semibold"
                           style={active ? { color } : undefined}
                         >
-                          {p.name}
+                          <span className="truncate">{p.name}</span>
                         </span>
-                        <span className="mt-0.5 block text-[11px] leading-snug text-muted sm:text-xs">
+                        <span className="mt-0.5 block text-[11px] leading-snug text-muted">
                           {p.note}
                         </span>
-                        {active && (
-                          <svg
-                            viewBox="0 0 20 20"
-                            fill={swatch(p)}
-                            className="absolute right-0 top-0 h-4 w-4 sm:bottom-0 sm:top-auto sm:h-5 sm:w-5"
-                          >
-                            <path
-                              fillRule="evenodd"
-                              clipRule="evenodd"
-                              d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.857-9.809a.75.75 0 00-1.214-.882l-3.483 4.79-1.88-1.88a.75.75 0 10-1.06 1.061l2.5 2.5a.75.75 0 001.137-.089l4-5.5z"
-                            />
-                          </svg>
-                        )}
                       </span>
                     </button>
                   );
                 })}
               </div>
             ) : (
-              <div className="space-y-5 sm:space-y-6">
+              <div className="space-y-5">
                 <RailSlider
-                  label="Hue"
+                  label="Primary Hue"
                   hint={`${Math.round(seed.hue)}°`}
                   value={seed.hue}
                   min={0}
@@ -230,7 +363,7 @@ export function ThemeStudio() {
                   onChange={(hue) => setSeed({ ...seed, hue })}
                 />
                 <RailSlider
-                  label="Softness"
+                  label="Vibrancy"
                   hint={`${Math.round(seed.softness)}%`}
                   value={seed.softness}
                   min={SOFTNESS_MIN}
@@ -240,26 +373,28 @@ export function ThemeStudio() {
                 />
 
                 <div>
-                  <span className="eyebrow">Result</span>
-                  <div className="mt-2 grid grid-cols-5 border border-line">
-                    {(["--bg", "--surface", "--line", "--accent", "--ink"] as const).map((v) => (
-                      <div key={v} className="border-r border-line last:border-r-0">
-                        <div className="h-10 sm:h-14" style={{ background: `hsl(var(${v}))` }} />
-                        <div className="border-t border-line px-1 py-1 font-mono text-[9px] text-muted sm:px-1.5">
-                          {v.replace("--", "")}
+                  <span className="text-xs font-medium text-muted">Live Palette</span>
+                  <div className="mt-2 grid grid-cols-5 overflow-hidden rounded-xl border border-line">
+                    {(["--bg", "--surface", "--accent", "--accent-2", "--accent-3"] as const).map(
+                      (v) => (
+                        <div key={v} className="border-r border-line last:border-r-0">
+                          <div className="h-10 sm:h-12" style={{ background: `hsl(var(${v}))` }} />
+                          <div className="border-t border-line px-1 py-1 text-center font-mono text-[10px] text-muted">
+                            {v.replace("--", "")}
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      ),
+                    )}
                   </div>
                 </div>
 
                 <Button
                   variant="bordered"
-                  radius="none"
-                  className="w-full border-line font-mono text-[11px] uppercase tracking-[0.14em] text-muted data-[hover=true]:border-ink data-[hover=true]:text-ink"
-                  onPress={() => setPreset(PRESETS[0].id)}
+                  radius="lg"
+                  className="w-full border-line text-xs font-semibold text-ink data-[hover=true]:border-accent"
+                  onPress={() => setStudioTheme("dark-obsidian")}
                 >
-                  Reset to Porcelain
+                  Reset to Dark Obsidian
                 </Button>
               </div>
             )}

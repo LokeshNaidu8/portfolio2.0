@@ -1,28 +1,34 @@
+import { ArrowLeft, Coffee } from "lucide-react";
 import { TransitionLink } from "@/components/transition/transition-link";
-import { PageShell } from "@/components/transition/page-shell";
+import { PageMotion } from "@/components/ui/kinetic-text";
 
 export default function NotFound() {
   return (
-    <PageShell>
-      <section className="shell grid min-h-[60vh] content-center py-24">
-        <span data-enter className="eyebrow">
-          404
-        </span>
-        <h1 data-enter className="mt-5 max-w-[20ch] font-display text-title">
-          That page isn't here.
-        </h1>
-        <p data-enter className="mt-5 max-w-[62ch] text-lede text-muted">
-          The link may be old, or the URL may have a typo. The index has everything.
-        </p>
-        <div data-enter className="mt-9">
-          <TransitionLink
-            href="/"
-            className="inline-block bg-accent px-5 py-3 font-mono text-[11px] uppercase tracking-[0.16em] text-accent-ink"
-          >
-            Back to index
-          </TransitionLink>
-        </div>
-      </section>
-    </PageShell>
+    <PageMotion className="shell flex min-h-[75vh] flex-col items-start justify-center pt-20">
+      <span className="eyebrow uppercase tracking-[0.18em] text-accent-text">Error 404</span>
+      <h1 className="mt-4 font-display text-display font-bold">
+        This route went for <span className="text-gradient-shimmer">cutting chai.</span>
+      </h1>
+      <p className="mt-4 max-w-[46ch] text-base text-muted">
+        Even my AWS Kinesis/SQS consumer couldn&apos;t locate this page. Head back home or grab a virtual cup
+        at the Tapri instead.
+      </p>
+      <div className="mt-8 flex flex-wrap gap-3">
+        <TransitionLink
+          href="/"
+          className="inline-flex items-center gap-2 rounded-full bg-accent px-6 py-3.5 text-sm font-semibold text-accent-ink shadow-md shadow-accent/25 transition-transform hover:-translate-y-0.5"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          <span>Back Home</span>
+        </TransitionLink>
+        <TransitionLink
+          href="/chai"
+          className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-5 py-3.5 text-sm font-semibold text-ink transition-colors hover:border-accent hover:text-accent-text"
+        >
+          <Coffee className="h-4 w-4 text-accent-text" />
+          <span>Buy me a Chai</span>
+        </TransitionLink>
+      </div>
+    </PageMotion>
   );
 }

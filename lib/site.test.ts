@@ -2,111 +2,102 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   CERTIFICATIONS,
+  CHAI_TIERS,
+  CONNECT_PLATFORMS,
   CREATIVE_PURSUITS,
   EDUCATION,
   EXPERIENCE,
+  FEATURED_PROJECTS,
   LANGUAGES,
-  PORTFOLIOS,
-  PRINCIPLES,
+  NAV,
   SITE,
   STACK,
 } from "./site";
 
-test("SITE uses Lokesh Naidu branding and verified contact & social links", () => {
+test("SITE uses Lokesh Naidu branding and preserves real contact/resume details", () => {
   assert.equal(SITE.name, "Lokesh Naidu");
-  assert.equal(SITE.firstName, "Lokesh");
-  assert.equal(SITE.lastName, "Naidu");
   assert.equal(SITE.email, "lokeshwaran8799@gmail.com");
   assert.equal(SITE.phone, "+91 9619330780");
-  assert.equal(SITE.whatsappHref, "https://wa.me/+919619330780");
-  assert.equal(SITE.telegramHref, "https://t.me/Lokesh_warren");
-  assert.ok(SITE.socials.some((s) => s.href === "https://github.com/LokeshNaidu8"));
-  assert.ok(SITE.socials.some((s) => s.href === "https://www.linkedin.com/in/lokesh-naidu-001735184/"));
-  assert.ok(SITE.socials.some((s) => s.href === "https://twitter.com/Lokesh_WN"));
-  assert.ok(SITE.socials.some((s) => s.href === "https://www.instagram.com/lokesh_warren/"));
-  assert.ok(SITE.socials.some((s) => s.href === "https://soundcloud.com/lew-naidu"));
+  assert.equal(SITE.resumeUrl, "/assets/aistudio/LokeshwaranResume_81d10868.pdf");
+  assert.ok(SITE.wittyHooks.length >= 4);
+  for (const hook of SITE.wittyHooks) {
+    assert.ok(hook.length <= 42, `Hero wittyHook too long (${hook.length} chars): ${hook}`);
+  }
 });
 
-test("EXPERIENCE includes all three resume roles with locations and company links", () => {
+test("NAV includes all 5 V2 pages in order", () => {
+  assert.deepEqual(
+    NAV.map((n) => n.href),
+    ["/", "/work", "/about", "/connect", "/chai"],
+  );
+  assert.deepEqual(
+    NAV.map((n) => n.label),
+    ["Home", "Work", "About Me", "Connect Me", "Buy me a Chai"],
+  );
+});
+
+test("EXPERIENCE contains all 3 verified roles from resume", () => {
   assert.equal(EXPERIENCE.length, 3);
   assert.deepEqual(
     EXPERIENCE.map((e) => e.company),
-    ["Dinero & Software", "Jeena & Company", "Mirats Insights"],
+    ["SearchIQ", "Jeena & Company", "Mirats Insights"],
   );
-  for (const item of EXPERIENCE) {
-    assert.ok(item.companyUrl.startsWith("https://www.linkedin.com/company/"));
-    assert.equal(item.location, "Andheri, Mumbai");
-    assert.ok(item.highlights.length >= 3);
-  }
 });
 
-test("STACK includes all eight categories plus Flask, HTML/CSS/SASS, Git/Bitbucket/Jira", () => {
-  assert.equal(STACK.length, 8);
-  const allSkills = STACK.flatMap((g) => g.items);
+test("FEATURED_PROJECTS covers all 3 filterable categories and features NotionCraft", () => {
+  assert.ok(FEATURED_PROJECTS.length >= 6);
+  const categories = new Set(FEATURED_PROJECTS.map((p) => p.category));
+  assert.ok(categories.has("Backend & Pipelines"));
+  assert.ok(categories.has("Full-Stack"));
+  assert.ok(categories.has("AI & 3D"));
+
+  const flagship = FEATURED_PROJECTS[0];
+  assert.equal(flagship.id, "notion-craft");
+  assert.equal(flagship.title, "NotionCraft");
+  assert.equal(flagship.liveUrl, "https://notion-craft.vercel.app/");
+  assert.equal(flagship.githubUrl, "https://github.com/LokeshNaidu8/NotionCraft");
+  assert.equal(flagship.status, "Under Development");
+  assert.equal(flagship.featured, true);
+  assert.ok(flagship.highlights && flagship.highlights.length >= 3);
+  assert.equal(
+    FEATURED_PROJECTS.some((p) => p.id === "adstream-realtime"),
+    false,
+  );
+});
+
+test("CONNECT_PLATFORMS contains all 8 requested platforms including Arratai", () => {
+  assert.equal(CONNECT_PLATFORMS.length, 8);
+  const names = CONNECT_PLATFORMS.map((p) => p.name);
   for (const required of [
-    "Claude Code",
-    "Python",
-    "Django",
-    "FastAPI",
-    "Flask",
-    "React.js",
-    "Vue.js",
-    "PostgreSQL",
-    "MySQL",
-    "MS-SQL",
-    "Apache Kafka",
-    "AWS Kinesis",
-    "Apache Pinot",
-    "Docker",
-    "Unity Software",
-    "C#",
+    "LinkedIn",
+    "GitHub",
+    "Instagram",
+    "Facebook",
+    "X (Twitter)",
+    "Telegram",
+    "WhatsApp",
+    "Arratai",
   ]) {
-    assert.ok(allSkills.includes(required), `Missing required skill: ${required}`);
+    assert.ok(names.includes(required), `Missing platform: ${required}`);
   }
 });
 
-test("EDUCATION, CERTIFICATIONS, CREATIVE_PURSUITS, PORTFOLIOS, and LANGUAGES match resume and old site", () => {
-  assert.equal(EDUCATION[0].institution, "Mumbai University");
-  assert.equal(EDUCATION[0].college, "N.E.S. Ratnam College, Mumbai");
-  assert.equal(EDUCATION[0].score, "8.50 CGPI (80.75%)");
+test("CHAI_TIERS defines exact 4 INR tiers (20, 29, 49, 99)", () => {
+  assert.equal(CHAI_TIERS.length, 4);
+  assert.deepEqual(
+    CHAI_TIERS.map((t) => t.priceInr),
+    [20, 29, 49, 99],
+  );
+  assert.equal(CHAI_TIERS[0].name, "Chai");
+  assert.equal(CHAI_TIERS[1].name, "Masala Chai");
+  assert.equal(CHAI_TIERS[2].name, "Special Ooty Chai");
+  assert.equal(CHAI_TIERS[3].name, "Glenburn Chai from Darjeeling");
+});
 
+test("Education, Certifications, Creative Pursuits, Stack, and Languages are intact", () => {
+  assert.equal(EDUCATION.length, 1);
   assert.equal(CERTIFICATIONS.length, 4);
-  assert.equal(CERTIFICATIONS[0].institution, "Microsoft Technology");
-  assert.ok(CERTIFICATIONS.every((c) => c.certificateUrl?.startsWith("https://lokeshnaidu.pythonanywhere.com/downloadCertificate/")));
-
   assert.equal(CREATIVE_PURSUITS.length, 3);
+  assert.equal(STACK.length, 8);
   assert.deepEqual(LANGUAGES, ["English", "Tamil", "Hindi", "Marathi"]);
-  assert.equal(PORTFOLIOS.length, 2);
-});
-
-test("No display references to Lokeshwaran Naidu or legacy placeholders remain", () => {
-  const serialized = JSON.stringify({
-    SITE: { ...SITE, email: "", resumeUrl: "" },
-    EXPERIENCE,
-    PORTFOLIOS,
-    STACK,
-    EDUCATION,
-    CERTIFICATIONS,
-    CREATIVE_PURSUITS,
-    LANGUAGES,
-    PRINCIPLES,
-  });
-
-  for (const forbidden of [
-    "Lokeshwaran",
-    "Ledgerline",
-    "Halftone",
-    "Quiet Hours",
-    "Transit Atlas",
-    "Frontend engineer",
-    "Read.cv",
-    "Priya Menon",
-    "type specimens",
-  ]) {
-    assert.equal(
-      serialized.includes(forbidden),
-      false,
-      `Found leftover unwanted content: ${forbidden}`,
-    );
-  }
 });

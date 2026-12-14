@@ -10,20 +10,34 @@ import {
 } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import gsap from "gsap";
+import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { NAV } from "@/lib/site";
+import { scrollToTopImmediate } from "@/lib/scroll-bus";
+import {
+  INITIAL_TRANSITION_STATE,
+  beginTransition,
+  completeCover,
+  completeReveal,
+  handlePathnameCommitted,
+  type TransitionState,
+} from "@/lib/transition-state";
+
+if (typeof window !== "undefined") {
+  gsap.registerPlugin(ScrollTrigger);
+}
 
 /**
- * Barba.js rebuilt for the App Router.
+ * Barba.js-architecture page transition engine for Next.js App Router.
  *
- * Barba's model is: intercept the click, run a `leave` animation, swap the
- * container, run `enter`. Barba does the swap by fetching HTML itself, which is
- * exactly the part Next.js will not hand over. So the click interception and the
- * leave/enter timelines live here, and `router.push` performs the swap.
- *
- *   click -> cover() -> router.push -> pathname changes -> reveal()
- *
- * The curtain also doubles as the page-load intro: panels ship covered from the
- * server (see .curtain-panel) and the first reveal() lifts them.
+ * Strictly synchronized sequence with zero memory leaks:
+ * 1. beforeLeave: dispatches `barba:beforeLeave`, sweeps a 6-column staggered curtain
+ *    colored by the active theme, and clears leaving GSAP tweens.
+ * 2. afterLeave (100% covered): kills all active ScrollTrigger instances cleanly,
+ *    commits `router.push(href)`, and HOLDS the curtain closed until Next.js commits
+ *    the new pathname AND paints 2 animation frames.
+ * 3. afterEnter: resets scroll to top, calls `ScrollTrigger.refresh()`, dispatches
+ *    `barba:afterEnter`, and lifts the curtain panels while `#geo-bg-canvas` remains
+ *    persistently mounted outside `[data-barba="container"]`.
  */
 
 type Ctx = { navigate: (href: string) => void; busy: boolean };
@@ -32,23 +46,36 @@ const TransitionCtx = createContext<Ctx>({ navigate: () => {}, busy: false });
 export const useTransitionRouter = () => useContext(TransitionCtx);
 
 const PANEL_COUNT = 6;
+const EMERGENCY_FAILSAFE_MS = 12000;
 
 const reduced = () =>
   typeof window !== "undefined" &&
   window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-const labelFor = (href: string) =>
-  NAV.find((n) => n.href === href)?.label ?? href.replace("/", "");
+const labelFor = (href: string) => {
+  const clean = href.split(/[?#]/)[0] || "/";
+  const match = NAV.find((n) => n.href === clean);
+  if (match) return match.label;
+  if (clean === "/contact") return "Connect Me";
+  return clean.replace("/", "") || "Home";
+};
 
-// Scales inversely with word length so short labels ("Work") get to be huge
-// and long ones ("Contact") shrink just enough to stay on screen — same
-// screen-filling feel either way, instead of a fixed size that only fits
-// the shortest label and clips the longest.
 const fontSizeFor = (text: string) => {
   const chars = Math.max(text.length, 1);
-  const preferred = Math.min(90 / (chars * 0.6), 30);
-  return `clamp(4rem, ${preferred.toFixed(1)}vw, 28rem)`;
+  const preferred = Math.min(82 / (chars * 0.58), 22);
+  return `clamp(2.5rem, ${preferred.toFixed(1)}vw, 14rem)`;
 };
+
+function panelBackground(index: number): string {
+  const pct = Math.round((index / (PANEL_COUNT - 1)) * 100);
+  if (index < 2) {
+    return `linear-gradient(180deg, hsl(var(--accent)) 0%, color-mix(in srgb, hsl(var(--accent)) ${100 - pct * 0.4}%, hsl(var(--accent-2))) 100%)`;
+  }
+  if (index < 4) {
+    return `linear-gradient(180deg, color-mix(in srgb, hsl(var(--accent)) 55%, hsl(var(--accent-2))) 0%, hsl(var(--accent-2)) 100%)`;
+  }
+  return `linear-gradient(180deg, hsl(var(--accent-2)) 0%, color-mix(in srgb, hsl(var(--accent-2)) 45%, hsl(var(--accent-3))) 100%)`;
+}
 
 export function TransitionProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -56,79 +83,181 @@ export function TransitionProvider({ children }: { children: React.ReactNode }) 
 
   const curtain = useRef<HTMLDivElement>(null);
   const label = useRef<HTMLSpanElement>(null);
-  const isFirst = useRef(true);
+  const stateRef = useRef<TransitionState>(INITIAL_TRANSITION_STATE);
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
+
+  const failsafeTimer = useRef<number | null>(null);
+  const rafPairRef = useRef<[number, number]>([0, 0]);
 
   const [labelText, setLabelText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [phase, setPhase] = useState<TransitionState["phase"]>("idle");
 
   const panels = () =>
     gsap.utils.toArray<HTMLElement>("[data-panel]", curtain.current ?? undefined);
 
+  const clearTimers = useCallback(() => {
+    if (failsafeTimer.current) {
+      window.clearTimeout(failsafeTimer.current);
+      failsafeTimer.current = null;
+    }
+    if (rafPairRef.current[0]) {
+      window.cancelAnimationFrame(rafPairRef.current[0]);
+      rafPairRef.current[0] = 0;
+    }
+    if (rafPairRef.current[1]) {
+      window.cancelAnimationFrame(rafPairRef.current[1]);
+      rafPairRef.current[1] = 0;
+    }
+  }, []);
+
+  /** Barba beforeLeave / afterLeave lifecycle cleanup to guarantee zero ScrollTrigger leaks */
+  const cleanupLeavingPage = useCallback(() => {
+    if (typeof window === "undefined") return;
+    window.dispatchEvent(new Event("barba:beforeLeave"));
+    ScrollTrigger.getAll().forEach((trigger) => trigger.kill());
+    const leavingContainer = document.querySelector('[data-view-stage="container"]');
+    if (leavingContainer) {
+      gsap.killTweensOf(leavingContainer.querySelectorAll("*"));
+    }
+  }, []);
+
+  useEffect(() => {
+    gsap.set(panels(), { scaleY: 0, transformOrigin: "bottom" });
+    gsap.set(curtain.current, { pointerEvents: "none" });
+
+    const prefetchTimer = window.setTimeout(() => {
+      NAV.forEach((item) => {
+        router.prefetch(item.href);
+      });
+    }, 600);
+
+    return () => {
+      window.clearTimeout(prefetchTimer);
+      clearTimers();
+    };
+  }, [clearTimers, router]);
+
   const cover = useCallback(
     () =>
       new Promise<void>((resolve) => {
-        const d = reduced() ? 0.001 : 0.6;
+        const d = reduced() ? 0.001 : 0.42;
+        const p = panels();
+        gsap.killTweensOf(p);
+        if (label.current) gsap.killTweensOf(label.current);
+
         gsap.set(curtain.current, { pointerEvents: "auto" });
-        gsap.set(panels(), { transformOrigin: "bottom" });
+        gsap.set(p, { transformOrigin: "bottom", scaleY: 0 });
         gsap
           .timeline({ onComplete: () => resolve() })
-          .to(panels(), {
+          .to(p, {
             scaleY: 1,
             duration: d,
             ease: "power4.inOut",
-            stagger: reduced() ? 0 : 0.045,
+            stagger: reduced() ? 0 : 0.032,
           })
           .fromTo(
             label.current,
-            { yPercent: 60, opacity: 0 },
-            { yPercent: 0, opacity: 1, duration: d * 0.6, ease: "power3.out" },
-            `-=${d * 0.45}`,
+            { yPercent: 40, opacity: 0 },
+            { yPercent: 0, opacity: 1, duration: d * 0.54, ease: "power3.out" },
+            `-=${d * 0.42}`,
           );
       }),
     [],
   );
 
   const reveal = useCallback(() => {
-    const d = reduced() ? 0.001 : 0.65;
-    // Land at the top of the new page while it is still hidden.
-    window.__lenis?.scrollTo(0, { immediate: true });
+    clearTimers();
+    setPhase("revealing");
+
+    scrollToTopImmediate();
     window.scrollTo(0, 0);
 
-    gsap
-      .timeline({
-        onComplete: () => {
-          gsap.set(curtain.current, { pointerEvents: "none" });
-          setBusy(false);
-        },
-      })
-      .to(label.current, { opacity: 0, duration: 0.2, ease: "power2.in" }, 0)
-      .set(panels(), { transformOrigin: "top" })
-      .to(panels(), {
-        scaleY: 0,
-        duration: d,
-        ease: "power4.inOut",
-        stagger: reduced() ? 0 : { each: 0.045, from: "end" },
-      });
-  }, []);
+    // Wait 2 animation frames so React paints the destination page, then refresh ScrollTrigger
+    rafPairRef.current[0] = window.requestAnimationFrame(() => {
+      rafPairRef.current[1] = window.requestAnimationFrame(() => {
+        ScrollTrigger.refresh();
+        window.dispatchEvent(new Event("barba:afterEnter"));
 
-  // Fires on mount (page-load intro) and after every committed route change.
+        const d = reduced() ? 0.001 : 0.48;
+        const p = panels();
+        gsap.killTweensOf(p);
+        if (label.current) gsap.killTweensOf(label.current);
+
+        gsap
+          .timeline({
+            onComplete: () => {
+              gsap.set(curtain.current, { pointerEvents: "none" });
+              stateRef.current = completeReveal();
+              setPhase("idle");
+              setBusy(false);
+              ScrollTrigger.refresh();
+            },
+          })
+          .to(label.current, { opacity: 0, yPercent: -24, duration: 0.16, ease: "power2.in" }, 0)
+          .set(p, { transformOrigin: "top" })
+          .to(p, {
+            scaleY: 0,
+            duration: d,
+            ease: "power4.inOut",
+            stagger: reduced() ? 0 : { each: 0.032, from: "end" },
+          });
+      });
+    });
+  }, [clearTimers]);
+
   useEffect(() => {
-    if (isFirst.current) {
-      isFirst.current = false;
-      gsap.delayedCall(0.05, reveal);
-      return;
+    const result = handlePathnameCommitted(stateRef.current, pathname);
+    stateRef.current = result.state;
+    if (result.action === "reveal") {
+      reveal();
+    } else {
+      // Direct browser back/forward navigation: refresh ScrollTrigger cleanly
+      const id = window.requestAnimationFrame(() => ScrollTrigger.refresh());
+      return () => window.cancelAnimationFrame(id);
     }
-    reveal();
   }, [pathname, reveal]);
 
   const navigate = useCallback(
     (href: string) => {
-      if (busy || href === pathname) return;
+      const next = beginTransition(stateRef.current, pathnameRef.current, href);
+      if (!next) return;
+
+      stateRef.current = next;
+      setPhase(next.phase);
       setBusy(true);
       setLabelText(labelFor(href));
-      void cover().then(() => router.push(href));
+
+      router.prefetch(href);
+
+      void cover().then(() => {
+        // Barba afterLeave hook: clean up leaving ScrollTriggers & tweens while covered
+        cleanupLeavingPage();
+        window.dispatchEvent(new Event("barba:afterLeave"));
+
+        const after = completeCover(stateRef.current, pathnameRef.current);
+        stateRef.current = after.state;
+        setPhase(after.state.phase);
+
+        if (after.action === "reveal") {
+          reveal();
+          return;
+        }
+
+        if (after.action === "push") {
+          router.push(href);
+
+          failsafeTimer.current = window.setTimeout(() => {
+            if (stateRef.current.phase === "waiting-for-route") {
+              stateRef.current = { ...stateRef.current, phase: "revealing" };
+              reveal();
+            }
+          }, EMERGENCY_FAILSAFE_MS);
+        }
+      });
     },
-    [busy, cover, pathname, router],
+    [cleanupLeavingPage, cover, reveal, router],
   );
 
   return (
@@ -137,23 +266,50 @@ export function TransitionProvider({ children }: { children: React.ReactNode }) 
 
       <div
         ref={curtain}
+        data-testid="route-curtain"
+        data-busy={busy ? "true" : "false"}
+        data-phase={phase}
         aria-hidden
-        className="pointer-events-none fixed inset-0 z-[90] flex"
+        className="pointer-events-none fixed inset-0 z-[90] overflow-hidden"
       >
         {Array.from({ length: PANEL_COUNT }).map((_, i) => (
-          <div key={i} data-panel className="curtain-panel h-full flex-1 bg-accent" />
+          <div
+            key={i}
+            data-panel
+            style={{
+              background: panelBackground(i),
+              left: i === 0 ? "0%" : `calc(${i} * 100% / ${PANEL_COUNT} - 1px)`,
+              width: `calc(100% / ${PANEL_COUNT} + 2px)`,
+            }}
+            className="curtain-panel absolute inset-y-0"
+          />
         ))}
 
-        <div className="pointer-events-none absolute inset-0 grid place-items-center overflow-hidden">
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden px-6">
           <span
             ref={label}
-            style={{ fontSize: fontSizeFor(labelText || "Index") }}
-            className="block whitespace-nowrap font-display uppercase leading-none tracking-tighter text-accent-ink opacity-0"
+            style={{ fontSize: fontSizeFor(labelText || "Home") }}
+            className="block whitespace-nowrap font-display font-bold uppercase leading-none tracking-tight text-white opacity-0 drop-shadow-[0_12px_28px_rgba(0,0,0,0.28)]"
           >
             {labelText}
           </span>
         </div>
       </div>
     </TransitionCtx.Provider>
+  );
+}
+
+/**
+ * Wraps only the transitioning route view inside Barba wrapper/container attributes,
+ * keeping #geo-bg-canvas, MorphingGlassNavbar, and ThemeOverlayDock persistently mounted outside.
+ */
+export function BarbaContainer({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  return (
+    <div data-view-stage="wrapper" className="relative z-10 min-h-dvh">
+      <div data-view-stage="container" data-view-path={pathname} className="relative z-10">
+        {children}
+      </div>
+    </div>
   );
 }

@@ -1,77 +1,61 @@
 import type { Metadata } from "next";
-import { PageShell } from "@/components/transition/page-shell";
+import { Download, MessageSquareText } from "lucide-react";
+import { TransitionLink } from "@/components/transition/transition-link";
+import { CipherText } from "@/components/ui/cipher-text";
+import { PageMotion, KineticHeadline } from "@/components/ui/kinetic-text";
+import { Magnetic } from "@/components/ui/magnetic";
+import { ResumeDownloadLink } from "@/components/ui/resume-download-link";
+import { WorkShowcase } from "@/components/sections/work-showcase";
 import { WorkIndex } from "@/components/sections/work-index";
-import { Reveal } from "@/components/ui/reveal";
-import { PORTFOLIOS, SITE } from "@/lib/site";
+import { SITE } from "@/lib/site";
 
 export const metadata: Metadata = {
-  title: `Work — ${SITE.name}`,
+  title: "Work — Lokesh Naidu",
   description:
-    "Experience across real-time ad-event data pipelines (Kafka, Kinesis, Pinot), enterprise ERP REST APIs, and full-stack internal platforms.",
+    "Projects, real-time data pipelines, enterprise ERP APIs, and 5 years of production software engineering by Lokesh Naidu.",
 };
 
 export default function WorkPage() {
   return (
-    <PageShell>
-      <section className="shell pb-8 pt-16 md:pt-24">
-        <span data-enter className="eyebrow">
-          Dec 2021 – Present · 5 Years Coding
-        </span>
-        <h1 data-enter className="mt-6 max-w-[20ch] font-display text-title">
-          Data pipelines, scalable REST APIs, and production platforms.
-        </h1>
-        <p data-enter className="mt-6 max-w-[62ch] text-lede text-muted">
-          Three roles across ad-tech, enterprise ERP, and internal platforms — spanning hand-coded
-          pre-AI backend foundations and AI-assisted architecture reviewed line by line with Claude
-          Code.
-        </p>
-      </section>
-
-      <WorkIndex heading="Experience" expanded />
-
-      <section className="shell pb-24 pt-4">
-        <div className="mb-6 flex items-baseline justify-between border-b border-line pb-4">
-          <h2 className="eyebrow">Live Portfolios &amp; Code</h2>
-          <a
-            href="https://github.com/LokeshNaidu8"
-            target="_blank"
-            rel="noreferrer"
-            className="font-mono text-[11px] uppercase tracking-[0.16em] text-muted hover:text-ink"
-          >
-            GitHub →
-          </a>
+    <PageMotion>
+      <section className="shell pt-24 pb-6 md:pt-32">
+        <span className="eyebrow uppercase tracking-[0.18em]">Work &amp; Experience</span>
+        <KineticHeadline
+          words={["Built", "to", "handle", "millions", "without", "breaking", "a", "sweat."]}
+          highlightIndices={[3, 7]}
+          className="mt-4 max-w-[18ch]"
+        />
+        <div className="mt-6 flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+          <p className="max-w-[56ch] text-base leading-relaxed text-muted">
+            Five years across real-time ad-event streaming, enterprise ERP backends, and full-stack
+            team leadership. Started hand-coding pre-AI; now accelerating with Claude Code while
+            keeping architecture rock-solid.
+          </p>
+          <div className="flex flex-wrap gap-3">
+            <Magnetic>
+              <ResumeDownloadLink
+                filename={SITE.resumeDownloadName}
+                className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-accent px-5 py-3 text-xs font-semibold uppercase tracking-[0.14em] text-accent-ink shadow-md shadow-accent/25 transition-transform hover:-translate-y-0.5"
+              >
+                <Download className="h-4 w-4" />
+                <CipherText text="Download Resume" />
+              </ResumeDownloadLink>
+            </Magnetic>
+            <Magnetic strength={0.22}>
+              <TransitionLink
+                href="/about"
+                className="inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-line bg-surface/85 px-5 py-3 text-xs font-semibold uppercase tracking-[0.14em] text-ink transition-colors hover:border-accent hover:text-accent-text"
+              >
+                <MessageSquareText className="h-4 w-4 text-accent-text" />
+                <CipherText text="Ask LokiBot" />
+              </TransitionLink>
+            </Magnetic>
+          </div>
         </div>
-
-        <Reveal stagger className="grid gap-6 md:grid-cols-2">
-          {PORTFOLIOS.map((item) => (
-            <a
-              key={item.href}
-              href={item.href}
-              target="_blank"
-              rel="noreferrer"
-              className="group flex flex-col justify-between border border-line bg-surface/60 p-6 transition-colors hover:border-ink"
-            >
-              <div>
-                <div className="flex items-center justify-between gap-3">
-                  <span className="border border-line px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.14em] text-accent-text">
-                    {item.tag}
-                  </span>
-                  <span className="font-mono text-[11px] text-muted group-hover:text-ink">
-                    Visit ↗
-                  </span>
-                </div>
-                <h3 className="mt-4 font-display text-2xl tracking-tight group-hover:text-accent-text">
-                  {item.title}
-                </h3>
-                <p className="mt-2 text-sm leading-relaxed text-muted">{item.description}</p>
-              </div>
-              <span className="mt-6 inline-block font-mono text-[11px] text-muted group-hover:text-ink">
-                {item.displayUrl}
-              </span>
-            </a>
-          ))}
-        </Reveal>
       </section>
-    </PageShell>
+
+      <WorkShowcase />
+      <WorkIndex heading="Career Timeline" expanded />
+    </PageMotion>
   );
 }

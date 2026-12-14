@@ -1,36 +1,15 @@
-"use client";
-
-import { useRef } from "react";
-import gsap from "gsap";
-import { useGSAP } from "@gsap/react";
 import { STACK } from "@/lib/site";
 
 const WORDS = STACK.flatMap((g) => g.items);
 
-/** One slow horizontal line. Small, quiet, and the only ambient motion here. */
+/** One slow horizontal line driven purely on the GPU compositor via CSS keyframes (0% JS main-thread work). */
 export function Marquee() {
-  const scope = useRef<HTMLDivElement>(null);
-
-  useGSAP(
-    () => {
-      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-      gsap.to("[data-track]", {
-        xPercent: -50,
-        duration: 58,
-        ease: "none",
-        repeat: -1,
-      });
-    },
-    { scope },
-  );
-
   return (
     <div
-      ref={scope}
       className="overflow-hidden border-y border-line py-3.5"
       aria-hidden
     >
-      <div data-track className="flex w-max gap-8 whitespace-nowrap will-change-transform">
+      <div className="marquee-track flex w-max gap-8 whitespace-nowrap">
         {[...WORDS, ...WORDS].map((w, i) => (
           <span
             key={i}

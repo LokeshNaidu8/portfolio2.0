@@ -11,7 +11,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
   return (
     // HeroUI needs the router for its own Link-ish components.
     <HeroUIProvider navigate={router.push}>
-      <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false} disableTransitionOnChange>
+      <ThemeProvider attribute="class" defaultTheme="dark" enableSystem={false} disableTransitionOnChange>
         <PaletteProvider>{children}</PaletteProvider>
       </ThemeProvider>
     </HeroUIProvider>

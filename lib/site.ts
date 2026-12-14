@@ -1,14 +1,16 @@
 /**
- * Single source of truth for Lokesh Naidu's portfolio content.
- * Combines Lokesh Naidu's latest resume and verified details from lokeshnaidu.pythonanywhere.com.
+ * Single source of truth for Loki Portfolio V2 (Lokesh Naidu).
+ * Combines verified resume + old portfolio details with V2 projects, 8-platform Connect Hub,
+ * and Buy Me a Chai tiers.
  */
 
 export const SITE = {
   name: "Lokesh Naidu",
+  brandShort: "Loki.",
   firstName: "Lokesh",
   lastName: "Naidu",
   role: "Senior Python Developer & Software Architect",
-  subtitle: "Web / Game Developer",
+  subtitle: "Web & Game Developer",
   location: "Mumbai, IN",
   timezone: "Asia/Kolkata",
   email: "lokeshwaran8799@gmail.com",
@@ -19,16 +21,18 @@ export const SITE = {
   resumeUrl: "/assets/aistudio/LokeshwaranResume_81d10868.pdf",
   resumeDownloadName: "Lokesh_Naidu_Resume.pdf",
   available: true,
-  availabilityLabel: "Open to senior backend & architect roles",
+  availabilityLabel: "Open to backend & architect roles",
   intro:
-    "Senior Python Developer and Software Architect with 5 years of coding experience, focused on real-time data pipelines, scalable REST APIs, and responsive full-stack web apps.",
-  currently:
-    "Software Developer at Dinero & Software (Andheri, Mumbai) building real-time ad-event pipelines with Apache Kafka, AWS Kinesis, and Apache Pinot alongside Django, DRF, and PostgreSQL. Looking for a senior backend or software architect role.",
-  bio: [
-    "I'm Lokesh Naidu — a Senior Python Developer, Software Architect, and Web / Game Developer with 5 years of coding experience focused on data pipelines, scalable REST APIs, and responsive full-stack applications.",
-    "I started coding before AI coding tools became common, debugging with StackOverflow and Google and building my first web apps with Flask, Django, and React. That foundation built my logic and problem-solving skills.",
-    "Now I build with Claude Code, using AI to move faster while I design the architecture and review every line myself. I am currently looking for a senior backend developer or software architect role.",
+    "Senior Python Developer & Software Architect with 5 years of shipping real-time data pipelines, battle-tested Django APIs, and playful interactive interfaces — fueled by cutting Masala Chai.",
+  wittyHooks: [
+    "scales AWS Kinesis/SQS before chai cools",
+    "debugged prod before AI copilots existed",
+    "turns messy ERPs into sub-second APIs",
+    "reviews every line of Claude Code output",
+    "codes Python by day & Unity by night",
   ],
+  currently:
+    "Software Developer at SearchIQ (Andheri, Mumbai) scaling real-time ad-event pipelines with AWS Kinesis/SQS and Apache Pinot alongside Django, DRF, and PostgreSQL.",
   socials: [
     { label: "GitHub", href: "https://github.com/LokeshNaidu8" },
     { label: "LinkedIn", href: "https://www.linkedin.com/in/lokesh-naidu-001735184/" },
@@ -36,19 +40,15 @@ export const SITE = {
     { label: "Instagram", href: "https://www.instagram.com/lokesh_warren/" },
     { label: "SoundCloud", href: "https://soundcloud.com/lew-naidu" },
   ],
-  directChannels: [
-    { label: "WhatsApp", href: "https://wa.me/+919619330780" },
-    { label: "Telegram", href: "https://t.me/Lokesh_warren" },
-    { label: "Facebook", href: "https://www.facebook.com/lew8799" },
-  ],
 };
 
 export const NAV = [
   { href: "/", label: "Home" },
   { href: "/work", label: "Work" },
-  { href: "/about", label: "About" },
-  { href: "/contact", label: "Contact" },
-];
+  { href: "/about", label: "About Me" },
+  { href: "/connect", label: "Connect Me" },
+  { href: "/chai", label: "Buy me a Chai" },
+] as const;
 
 export type ExperienceItem = {
   slug: string;
@@ -65,8 +65,8 @@ export type ExperienceItem = {
 
 export const EXPERIENCE: ExperienceItem[] = [
   {
-    slug: "dinero-and-software",
-    company: "Dinero & Software",
+    slug: "searchiq",
+    company: "SearchIQ",
     companyUrl: "https://www.linkedin.com/company/dinerosoftwarepvtltd/mycompany/",
     location: "Andheri, Mumbai",
     role: "Software Developer",
@@ -76,7 +76,7 @@ export const EXPERIENCE: ExperienceItem[] = [
       "Real-time ad-event data pipelines, sub-second analytics, and core ad-serving APIs built with Django, DRF, PostgreSQL, and AWS.",
     highlights: [
       "Use Claude Code daily to build features fast, and review all AI-generated code myself to keep the architecture strong.",
-      "Built and scaled real-time data pipelines with Apache Kafka and AWS Kinesis to process millions of ad events daily, and used Apache Pinot for sub-second analytics.",
+      "Built and scaled real-time data pipelines with AWS Kinesis/SQS to process millions of ad events daily, and used Apache Pinot for sub-second analytics.",
       "Designed database schemas and core ad-serving APIs with Django, DRF and PostgreSQL, and built Vue.js components in Django templates so clients can manage AdSense through a portal.",
       "Use AWS Lambda & SQS for event-driven tasks and jobs, and run Dockerized services on Ubuntu Linux with Git, Bitbucket, Jira, and automated CI/CD for stable deployments.",
     ],
@@ -85,11 +85,10 @@ export const EXPERIENCE: ExperienceItem[] = [
       "Django",
       "DRF",
       "PostgreSQL",
-      "Apache Kafka",
-      "AWS Kinesis",
+      "AWS Kinesis/SQS",
       "Apache Pinot",
       "Vue.js",
-      "AWS Lambda & SQS",
+      "AWS Lambda",
       "Docker",
       "CI/CD",
       "Claude Code",
@@ -131,30 +130,259 @@ export const EXPERIENCE: ExperienceItem[] = [
   },
 ];
 
-export type PortfolioLink = {
+export type ProjectCategory = "Backend & Pipelines" | "Full-Stack" | "AI & 3D";
+
+export type ShowcaseProject = {
+  id: string;
   title: string;
-  tag: string;
-  href: string;
-  displayUrl: string;
+  category: ProjectCategory;
+  year: string;
+  status?: string;
+  tagline: string;
   description: string;
+  highlights?: string[];
+  stack: string[];
+  accentHue: number;
+  liveUrl?: string;
+  githubUrl?: string;
+  featured?: boolean;
 };
 
-export const PORTFOLIOS: PortfolioLink[] = [
+/**
+ * Editable showcase projects for the /work page.
+ * Swap or append your own GitHub repos and live demos right here.
+ */
+export const FEATURED_PROJECTS: ShowcaseProject[] = [
   {
-    title: "Built with Claude Code",
-    tag: "AI-Assisted",
-    href: "https://lokeshnaidu.in/",
-    displayUrl: "lokeshnaidu.in",
+    id: "notion-craft",
+    title: "NotionCraft",
+    category: "Full-Stack",
+    year: "2026",
+    status: "Under Development",
+    tagline: "Offline-first Notion-style workspace with zero sync lag.",
     description:
-      "Modern portfolio built with Claude Code while owning the architecture and reviewing every line.",
+      "Fast, local-first workspace (Note Craft) where nested pages, rich blocks, and tables live right on your device — no sign-in required.",
+    highlights: [
+      "Slash-command block editor (/table, code blocks, checklists) with drag-to-reorder",
+      "Unlimited nested sub-pages, Daily Notes, Calendar, Favorites & quick search",
+      "100% offline-first IndexedDB storage with .json backups & .md export",
+      "1-click Google Drive backup, page sharing & Firebase Cloud Sync",
+    ],
+    stack: ["React", "TypeScript", "Vite", "Tailwind CSS", "IndexedDB", "Google Drive API", "Firebase"],
+    accentHue: 205,
+    liveUrl: "https://notion-craft.vercel.app/",
+    githubUrl: "https://github.com/LokeshNaidu8/NotionCraft",
+    featured: true,
   },
   {
-    title: "Hand-Coded (Pre-AI)",
-    tag: "Flask · Pre-AI",
-    href: "https://lokeshnaidu.pythonanywhere.com",
-    displayUrl: "lokeshnaidu.pythonanywhere.com",
+    id: "loki-portfolio-v2",
+    title: "Loki Portfolio V2 (This Site)",
+    category: "AI & 3D",
+    year: "2026",
+    tagline: "Zero API keys, 100% browser AI, plus a virtual Mumbai Tapri.",
     description:
-      "Original hand-coded Flask portfolio and articles archive featuring GSAP animations, certificates, photography, sketches, and poetry.",
+      "Interactive Next.js portfolio featuring Three.js 3D worlds, origin-anchored glassmorphic navigation, an in-browser open-source SLM chatbot, and a Razorpay-ready Chai Stall.",
+    stack: ["Next.js", "Three.js", "React Three Fiber", "Framer Motion", "Transformers.js", "HeroUI"],
+    accentHue: 222,
+    liveUrl: "https://lokeshnaidu.in/",
+    githubUrl: "https://github.com/LokeshNaidu8",
+    featured: true,
+  },
+  {
+    id: "enterprise-logistics-erp",
+    title: "Logistics ERP API Engine",
+    category: "Backend & Pipelines",
+    year: "2022 – 2023",
+    tagline: "Tamed legacy MS-SQL joins until response times apologized.",
+    description:
+      "JWT-secured Django REST Framework API layer and custom ORM serializers built at Jeena & Company to power mission-critical enterprise logistics workflows.",
+    stack: ["Python", "Django", "DRF", "MS-SQL", "JWT Auth", "Custom ORM"],
+    accentHue: 158,
+    githubUrl: "https://github.com/LokeshNaidu8",
+  },
+  {
+    id: "people-and-job-portals",
+    title: "People's Portal & Job Portal",
+    category: "Full-Stack",
+    year: "2021 – 2022",
+    tagline: "Led 12 devs so HR never had to wrestle another spreadsheet.",
+    description:
+      "Full-stack internal suite for managing employees, job openings, automated salary slips, and invoices using React.js, Django REST Framework, and Firebase.",
+    stack: ["React.js", "ES6 JS", "Django DRF", "Firebase", "REST APIs"],
+    accentHue: 334,
+    githubUrl: "https://github.com/LokeshNaidu8",
+  },
+  {
+    id: "pre-ai-flask-portfolio",
+    title: "Hand-Coded Flask Portfolio (V1)",
+    category: "Full-Stack",
+    year: "2021 – 2023",
+    tagline: "Forged in the ancient pre-AI era with StackOverflow & pure CSS.",
+    description:
+      "My original hand-coded Python Flask site on PythonAnywhere showcasing GSAP animations, certificates, Lew Music, travel photography, pencil sketches, and poetry.",
+    stack: ["Python", "Flask", "GSAP", "CSS3", "JavaScript"],
+    accentHue: 38,
+    liveUrl: "https://lokeshnaidu.pythonanywhere.com",
+    githubUrl: "https://github.com/LokeshNaidu8",
+  },
+  {
+    id: "unity-indie-sandbox",
+    title: "Unity C# Gameplay Prototypes",
+    category: "AI & 3D",
+    year: "Side Quest",
+    tagline: "Because backend devs deserve physics engines too.",
+    description:
+      "Interactive 3D game mechanics, camera rigs, and C# gameplay experiments crafted in Unity Software — the origin story of why this portfolio has a 3D Chai Stall.",
+    stack: ["Unity Software", "C#", "3D Physics", "Game Design"],
+    accentHue: 266,
+    githubUrl: "https://github.com/LokeshNaidu8",
+  },
+];
+
+export type SocialPlatform = {
+  id: string;
+  name: string;
+  handle: string;
+  href: string;
+  tagline: string;
+  gradient: string;
+  span?: string;
+};
+
+/**
+ * All 8 requested social platforms for the Connect Me Bento Hub.
+ * Update the Arratai handle/URL when your public profile link is live.
+ */
+export const CONNECT_PLATFORMS: SocialPlatform[] = [
+  {
+    id: "linkedin",
+    name: "LinkedIn",
+    handle: "in/lokesh-naidu-001735184",
+    href: "https://www.linkedin.com/in/lokesh-naidu-001735184/",
+    tagline: "Recruiters, architects & polite corporate banter.",
+    gradient: "from-[#0A66C2] to-[#3B82F6]",
+    span: "md:col-span-2",
+  },
+  {
+    id: "github",
+    name: "GitHub",
+    handle: "@LokeshNaidu8",
+    href: "https://github.com/LokeshNaidu8",
+    tagline: "Where Python commits live and bugs go to retire.",
+    gradient: "from-[#18181B] to-[#3F3F46]",
+    span: "md:col-span-2",
+  },
+  {
+    id: "whatsapp",
+    name: "WhatsApp",
+    handle: "+91 9619330780",
+    href: "https://wa.me/+919619330780",
+    tagline: "Fastest ping in Mumbai. Replies within one business day.",
+    gradient: "from-[#16A34A] to-[#22C55E]",
+  },
+  {
+    id: "telegram",
+    name: "Telegram",
+    handle: "@Lokesh_warren",
+    href: "https://t.me/Lokesh_warren",
+    tagline: "Async tech chats, memes, and instant updates.",
+    gradient: "from-[#0284C7] to-[#38BDF8]",
+  },
+  {
+    id: "x",
+    name: "X (Twitter)",
+    handle: "@Lokesh_WN",
+    href: "https://twitter.com/Lokesh_WN",
+    tagline: "Hot takes on Python, AI tooling, and backend craft.",
+    gradient: "from-[#0F172A] to-[#334155]",
+  },
+  {
+    id: "instagram",
+    name: "Instagram",
+    handle: "@lokesh_warren",
+    href: "https://www.instagram.com/lokesh_warren/",
+    tagline: "Travel photography, sketches, and off-duty frames.",
+    gradient: "from-[#EC4899] via-[#EF4444] to-[#F59E0B]",
+  },
+  {
+    id: "facebook",
+    name: "Facebook",
+    handle: "/lew8799",
+    href: "https://www.facebook.com/lew8799",
+    tagline: "Classic social roots & creative throwbacks.",
+    gradient: "from-[#1D4ED8] to-[#2563EB]",
+  },
+  {
+    id: "arratai",
+    name: "Arratai",
+    handle: "@lokeshnaidu",
+    href: "https://www.arattai.in/",
+    tagline: "Made-in-India messenger for desi tech chai-talks.",
+    gradient: "from-[#FFD800] to-[#F59E0B]",
+  },
+];
+
+export type ChaiTier = {
+  id: string;
+  name: string;
+  shortLabel: string;
+  priceInr: number;
+  cupStyle: "kulhad" | "masala-kulhad" | "ooty-ceramic" | "darjeeling-gold";
+  cupColor: string;
+  teaColor: string;
+  accentColor: string;
+  wittyPitch: string;
+  thankYouLine: string;
+};
+
+export const CHAI_TIERS: ChaiTier[] = [
+  {
+    id: "chai",
+    name: "Chai",
+    shortLabel: "Cutting Chai",
+    priceInr: 20,
+    cupStyle: "kulhad",
+    cupColor: "#C86D44",
+    teaColor: "#B46936",
+    accentColor: "#F97316",
+    wittyPitch: "Classic Mumbai tapri cutting chai. Keeps the semicolons and sleep schedule in check.",
+    thankYouLine: "Arre wah! Classic ₹20 cutting chai hit the spot — deploying straight to prod (after tests)!",
+  },
+  {
+    id: "masala-chai",
+    name: "Masala Chai",
+    shortLabel: "Masala Chai",
+    priceInr: 29,
+    cupStyle: "masala-kulhad",
+    cupColor: "#B85C38",
+    teaColor: "#9E5225",
+    accentColor: "#EC4899",
+    wittyPitch: "Adrak, elaichi, and enough kick to squash an AWS Kinesis/SQS consumer lag before lunch.",
+    thankYouLine: "Shukriya boss! That ₹29 Masala Chai just boosted my AWS Kinesis/SQS throughput by 200%!",
+  },
+  {
+    id: "ooty-chai",
+    name: "Special Ooty Chai",
+    shortLabel: "Ooty Special",
+    priceInr: 49,
+    cupStyle: "ooty-ceramic",
+    cupColor: "#0F766E",
+    teaColor: "#A15C28",
+    accentColor: "#10B981",
+    wittyPitch: "Nilgiri hill-station brew. Instantly unlocks zero-N+1 Django ORM queries.",
+    thankYouLine: "Ooty mist vibes! With this ₹49 Special Ooty Chai, every SQL join just turned O(1)!",
+  },
+  {
+    id: "darjeeling-chai",
+    name: "Glenburn Chai from Darjeeling",
+    shortLabel: "Darjeeling Gold",
+    priceInr: 99,
+    cupStyle: "darjeeling-gold",
+    cupColor: "#F59E0B",
+    teaColor: "#C5892F",
+    accentColor: "#6366F1",
+    wittyPitch: "Single-estate royalty in a golden cup. Practically guarantees 99.99% uptime and a poem.",
+    thankYouLine: "Royal Glenburn Darjeeling?! You legend! Naming my next microservice cluster after you!",
   },
 ];
 
@@ -177,11 +405,11 @@ export const STACK = [
   },
   {
     group: "Data Streaming",
-    items: ["Apache Kafka", "AWS Kinesis", "Apache Pinot"],
+    items: ["AWS Kinesis/SQS", "Apache Pinot"],
   },
   {
     group: "Cloud & DevOps",
-    items: ["AWS Lambda & SQS", "Docker", "Ubuntu Linux", "CI/CD", "Git / Bitbucket", "Jira"],
+    items: ["AWS Lambda", "AWS SQS", "Docker", "Ubuntu Linux", "CI/CD", "Git / Bitbucket", "Jira"],
   },
   {
     group: "Strengths",
@@ -265,18 +493,3 @@ export const CREATIVE_PURSUITS = [
 ];
 
 export const LANGUAGES = ["English", "Tamil", "Hindi", "Marathi"];
-
-export const PRINCIPLES = [
-  {
-    title: "Pre-AI fundamentals, AI-assisted velocity",
-    body: "I started coding before AI tools were common, debugging through StackOverflow and Google. Today I use Claude Code daily to move fast while designing the architecture and reviewing every line myself.",
-  },
-  {
-    title: "Data pipelines and APIs built for scale",
-    body: "From Kafka, AWS Kinesis, and Apache Pinot pipelines handling millions of daily ad events to custom Django ORM queries on enterprise ERP systems, performance starts with clean schemas and queries.",
-  },
-  {
-    title: "Hands-on system design and leadership",
-    body: "Whether leading 12 developers through code reviews and technical decisions or shipping event-driven AWS Lambda, SQS, and Docker CI/CD pipelines, clear ownership keeps systems dependable.",
-  },
-];

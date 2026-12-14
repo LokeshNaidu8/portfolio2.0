@@ -1,11 +1,12 @@
 "use client";
 
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
-import { useGSAP } from "@gsap/react";
 
-gsap.registerPlugin(ScrollTrigger, useGSAP);
+if (typeof window !== "undefined") {
+  gsap.registerPlugin(ScrollTrigger);
+}
 
 type Props = {
   children: React.ReactNode;
@@ -13,32 +14,52 @@ type Props = {
   /** Stagger direct children instead of animating the block as one unit. */
   stagger?: boolean;
   y?: number;
+  delay?: number;
 };
 
-export function Reveal({ children, className, stagger = false, y = 34 }: Props) {
+/**
+ * GSAP + ScrollTrigger GPU-composited reveal (transform + opacity only).
+ * Uses gsap.context() for deterministic cleanup on unmount and Barba route transitions.
+ */
+export function Reveal({ children, className = "", stagger = false, y = 26, delay = 0 }: Props) {
   const ref = useRef<HTMLDivElement>(null);
 
-  useGSAP(
-    () => {
-      const targets = stagger
-        ? gsap.utils.toArray<HTMLElement>(ref.current!.children)
-        : [ref.current!];
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      gsap.set(el, { opacity: 1, y: 0 });
+      return;
+    }
+
+    const ctx = gsap.context(() => {
+      const targets = stagger && el.children.length > 0 ? Array.from(el.children) : el;
 
       gsap.fromTo(
         targets,
-        { y, opacity: 0 },
+        { opacity: 0, y },
         {
-          y: 0,
           opacity: 1,
-          duration: 1,
-          ease: "power3.out",
+          y: 0,
+          duration: 0.72,
+          delay,
           stagger: stagger ? 0.08 : 0,
-          scrollTrigger: { trigger: ref.current, start: "top 88%", once: true },
+          ease: "power3.out",
+          clearProps: "transform",
+          scrollTrigger: {
+            trigger: el,
+            start: "top 88%",
+            once: true,
+          },
         },
       );
-    },
-    { scope: ref },
-  );
+    }, el);
+
+    return () => {
+      ctx.revert();
+    };
+  }, [stagger, y, delay]);
 
   return (
     <div ref={ref} className={className}>
