@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import {
   CHAI_PRICE_MAP,
   computeRazorpaySignature,
+  formatRazorpayGatewayError,
   hslTokenToHex,
+  normalizeEnvCredential,
   validateChaiOrderInput,
   verifyRazorpaySignature,
 } from "./razorpay";
@@ -94,4 +96,25 @@ test("hslTokenToHex converts active theme CSS HSL tokens into valid #RRGGBB hex 
   assert.equal(hslTokenToHex("0 100% 50%"), "#FF0000");
   assert.equal(hslTokenToHex("210 100% 50%"), "#007FFF");
   assert.equal(hslTokenToHex("", "#123456"), "#123456");
+});
+
+test("normalizeEnvCredential trims whitespace and wrapping quotes safely", () => {
+  assert.equal(normalizeEnvCredential('  "rzp_test_abc123"  '), "rzp_test_abc123");
+  assert.equal(normalizeEnvCredential("'rzp_live_xyz'"), "rzp_live_xyz");
+  assert.equal(normalizeEnvCredential(undefined), "");
+});
+
+test("formatRazorpayGatewayError surfaces clear auth and validation guidance", () => {
+  const authErr = formatRazorpayGatewayError(401, { description: "Authentication failed" });
+  assert.equal(authErr.status, 502);
+  assert.match(authErr.message, /authentication failed/i);
+
+  const accessDenied = formatRazorpayGatewayError(400, { description: "Access Denied" });
+  assert.equal(accessDenied.status, 400);
+  assert.match(accessDenied.message, /Access Denied/i);
+  assert.match(accessDenied.message, /rzp_test_/i);
+
+  const badReq = formatRazorpayGatewayError(400, { description: "Invalid currency" });
+  assert.equal(badReq.status, 400);
+  assert.match(badReq.message, /Invalid currency/);
 });

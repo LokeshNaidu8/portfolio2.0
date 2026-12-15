@@ -1,6 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
-import { validateChaiOrderInput } from "@/lib/razorpay";
+import {
+  formatRazorpayGatewayError,
+  normalizeEnvCredential,
+  validateChaiOrderInput,
+} from "@/lib/razorpay";
 
 export const runtime = "nodejs";
 
@@ -30,8 +34,10 @@ export async function POST(request: Request) {
   }
 
   const { tier, quantity, amountInr, amountInPaise, supporterName, message } = validation.data;
-  const keyId = process.env.RAZORPAY_KEY_ID?.trim();
-  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+  const keyId = normalizeEnvCredential(
+    process.env.RAZORPAY_KEY_ID || process.env.NEXT_RAZORPAY_KEY_ID,
+  );
+  const keySecret = normalizeEnvCredential(process.env.RAZORPAY_KEY_SECRET);
 
   // Graceful preview fallback when Razorpay credentials are not configured locally
   if (!keyId || !keySecret) {
@@ -54,6 +60,15 @@ export async function POST(request: Request) {
   try {
     const authHeader = `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString("base64")}`;
     const receipt = `chai_${Date.now()}_${randomBytes(3).toString("hex")}`.slice(0, 40);
+    const notes: Record<string, string> = {
+      tierId: tier.id,
+      tierName: tier.name,
+      quantity: String(quantity),
+      supporterName,
+    };
+    if (message) {
+      notes.message = message;
+    }
 
     const razorpayRes = await fetch(RAZORPAY_ORDERS_ENDPOINT, {
       method: "POST",
@@ -65,21 +80,26 @@ export async function POST(request: Request) {
         amount: amountInPaise,
         currency: "INR",
         receipt,
-        notes: {
-          tierId: tier.id,
-          tierName: tier.name,
-          quantity: String(quantity),
-          supporterName,
-          message,
-        },
+        notes,
       }),
       cache: "no-store",
+      signal: AbortSignal.timeout(12000),
     });
 
     if (!razorpayRes.ok) {
+      let gatewayError: { code?: string; description?: string; reason?: string } | undefined;
+      try {
+        const errBody = (await razorpayRes.json()) as {
+          error?: { code?: string; description?: string; reason?: string };
+        };
+        gatewayError = errBody?.error;
+      } catch {
+        /* non-JSON gateway error */
+      }
+      const mapped = formatRazorpayGatewayError(razorpayRes.status, gatewayError);
       return NextResponse.json(
-        { error: "Unable to create Razorpay order right now. Please try again." },
-        { status: 502 },
+        { error: mapped.message },
+        { status: mapped.status, headers: { "Cache-Control": "no-store" } },
       );
     }
 
@@ -99,6 +119,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         mockMode: false,
+        keyId,
         orderId: orderData.id,
         amount: orderData.amount,
         amountInr,

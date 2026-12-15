@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { verifyRazorpaySignature } from "@/lib/razorpay";
+import { normalizeEnvCredential, verifyRazorpaySignature } from "@/lib/razorpay";
 
 export const runtime = "nodejs";
 
@@ -34,8 +34,10 @@ export async function POST(request: Request) {
     );
   }
 
-  const keyId = process.env.RAZORPAY_KEY_ID?.trim();
-  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+  const keyId = normalizeEnvCredential(
+    process.env.RAZORPAY_KEY_ID || process.env.NEXT_RAZORPAY_KEY_ID,
+  );
+  const keySecret = normalizeEnvCredential(process.env.RAZORPAY_KEY_SECRET);
 
   // Only permit demo verification when server credentials are unconfigured (local preview mode)
   if (!keyId || !keySecret) {

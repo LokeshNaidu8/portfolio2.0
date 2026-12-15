@@ -145,6 +145,7 @@ export interface StartChaiCheckoutArgs {
 
 interface CreateOrderApiResponse {
   mockMode?: boolean;
+  keyId?: string;
   orderId?: string;
   amount?: number;
   amountInr?: number;
@@ -293,10 +294,10 @@ export function useRazorpayCheckout() {
           return;
         }
 
-        const publicKey = process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID?.trim();
+        const publicKey = orderData.keyId?.trim();
         if (!publicKey) {
           const msg =
-            "NEXT_PUBLIC_RAZORPAY_KEY_ID is not configured. Add it to your environment to launch Razorpay Checkout.";
+            "NEXT_RAZORPAY_KEY_ID is not configured. Add it to your environment to launch Razorpay Checkout.";
           setError(msg);
           setStatus("idle");
           onError?.(msg);

@@ -39,6 +39,55 @@ export interface ValidatedChaiOrder {
   message: string;
 }
 
+export function normalizeEnvCredential(value: string | undefined): string {
+  if (!value) return "";
+  let cleaned = value.trim();
+  if (
+    (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+    (cleaned.startsWith("'") && cleaned.endsWith("'"))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  return cleaned;
+}
+
+export function formatRazorpayGatewayError(
+  status: number,
+  gatewayError?: { code?: string; description?: string; reason?: string },
+): { status: number; message: string } {
+  const description = sanitizeNoteField(gatewayError?.description ?? "", 180);
+  if (status === 401 || status === 403) {
+    return {
+      status: 502,
+      message:
+        "Razorpay authentication failed. Please verify RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in Settings → Secrets (Test or Live key pair).",
+    };
+  }
+  if (/access denied/i.test(description)) {
+    return {
+      status: 400,
+      message:
+        "Razorpay returned Access Denied for your API keys. Switch to Test Mode keys (rzp_test_...) if Live KYC/Payment Gateway is pending, and check IP whitelisting in Razorpay Settings → API Keys.",
+    };
+  }
+  if (status === 400 && description) {
+    return {
+      status: 400,
+      message: `Razorpay rejected the order: ${description}`,
+    };
+  }
+  if (description) {
+    return {
+      status: 502,
+      message: `Razorpay error (${status}): ${description}`,
+    };
+  }
+  return {
+    status: 502,
+    message: `Unable to create Razorpay order (HTTP ${status}). Please try again.`,
+  };
+}
+
 export function sanitizeNoteField(value: unknown, maxLength: number): string {
   if (typeof value !== "string") return "";
   return value
