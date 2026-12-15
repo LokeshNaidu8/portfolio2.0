@@ -373,7 +373,7 @@ export const CHAI_TIERS: ChaiTier[] = [
     thankYouLine: "Ooty mist vibes! With this ₹49 Special Ooty Chai, every SQL join just turned O(1)!",
   },
   {
-    id: "darjeeling-chai",
+    id: "glenburn-chai",
     name: "Glenburn Chai from Darjeeling",
     shortLabel: "Darjeeling Gold",
     priceInr: 99,

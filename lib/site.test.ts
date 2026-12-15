@@ -85,6 +85,10 @@ test("CONNECT_PLATFORMS contains all 8 requested platforms including Arratai", (
 test("CHAI_TIERS defines exact 4 INR tiers (20, 29, 49, 99)", () => {
   assert.equal(CHAI_TIERS.length, 4);
   assert.deepEqual(
+    CHAI_TIERS.map((t) => t.id),
+    ["chai", "masala-chai", "ooty-chai", "glenburn-chai"],
+  );
+  assert.deepEqual(
     CHAI_TIERS.map((t) => t.priceInr),
     [20, 29, 49, 99],
   );

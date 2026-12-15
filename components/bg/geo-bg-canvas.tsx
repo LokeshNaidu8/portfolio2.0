@@ -33,6 +33,13 @@ import {
   type OverlayWaveState,
 } from "@/lib/geo-wave";
 import { registerOverlayWaveHandler } from "@/lib/geo-wave-bus";
+import {
+  buildIdleIntensityMap,
+  createIdleGlowSystem,
+  IDLE_DELAY_MS,
+  OVERLAY_IDLE_CONFIGS,
+  stepIdleGlowSystem,
+} from "@/lib/geo-idle-glow";
 
 interface CanvasPalette {
   accents: [RgbTuple, RgbTuple, RgbTuple];
@@ -113,6 +120,34 @@ export function GeoBgCanvas() {
 
     const pointer = { x: width * 0.52, y: height * 0.42, active: 0 };
     const scrollMotion = { y: window.scrollY, velocity: 0 };
+    const idleSystem = createIdleGlowSystem();
+    let lastActivityTime = performance.now();
+    let lastRawPointerX = -9999;
+    let lastRawPointerY = -9999;
+    let wasIdle = false;
+    let lastIdleOverlay: GeoOverlayId = overlayRef.current;
+
+    let lastIdleStateAttr = "";
+    let lastIdleSparksAttr = "";
+    let lastIdlePeakAttr = "";
+    const syncIdleDataAttrs = (isIdle: boolean, sparkCount: number, maxGlow: number) => {
+      const nextState = isIdle ? "idle" : "active";
+      const nextCount = String(sparkCount);
+      const nextPeak = maxGlow.toFixed(2);
+      if (nextState !== lastIdleStateAttr) {
+        canvas.dataset.idleState = nextState;
+        lastIdleStateAttr = nextState;
+      }
+      if (nextCount !== lastIdleSparksAttr) {
+        canvas.dataset.idleSparks = nextCount;
+        lastIdleSparksAttr = nextCount;
+      }
+      if (nextPeak !== lastIdlePeakAttr) {
+        canvas.dataset.idleGlowPeak = nextPeak;
+        lastIdlePeakAttr = nextPeak;
+      }
+    };
+    syncIdleDataAttrs(false, 0, 0);
 
     type ActiveWaveEntry = { state: OverlayWaveState; timeline: gsap.core.Timeline };
     let activeWaves: ActiveWaveEntry[] = [];
@@ -127,7 +162,7 @@ export function GeoBgCanvas() {
     // Smooth pointer & scroll tracking via gsap.quickTo (zero React re-renders)
     const setPointerX = gsap.quickTo(pointer, "x", { duration: 0.34, ease: "power3.out" });
     const setPointerY = gsap.quickTo(pointer, "y", { duration: 0.34, ease: "power3.out" });
-    const setPointerActive = gsap.quickTo(pointer, "active", { duration: 0.42, ease: "power2.out" });
+    const setPointerActive = gsap.quickTo(pointer, "active", { duration: 0.52, ease: "power2.out" });
     const setScrollY = gsap.quickTo(scrollMotion, "y", { duration: 0.48, ease: "power2.out" });
     const setScrollVel = gsap.quickTo(scrollMotion, "velocity", {
       duration: 0.55,
@@ -148,6 +183,7 @@ export function GeoBgCanvas() {
       isoGeo = buildIsometricMesh(width, height);
       constellationGeo = buildConstellation(width, height);
       radialGeo = buildRadialCrosshairs(width, height);
+      idleSystem.sparks.length = 0;
     };
 
     resizeCanvas();
@@ -158,13 +194,18 @@ export function GeoBgCanvas() {
       resizeTimer = window.setTimeout(() => {
         resizeCanvas();
         if (prefersReducedMotion && overlayRef.current !== "none") {
-          drawFrame(0.016, 0);
+          drawFrame(0.016, 0, false);
         }
       }, 150);
     };
 
     const onPointerMove = (e: PointerEvent) => {
       if (isCoarsePointer || overlayRef.current === "none") return;
+      const moved = Math.hypot(e.clientX - lastRawPointerX, e.clientY - lastRawPointerY);
+      if (moved < 1.5 && lastRawPointerX > -9000) return;
+      lastRawPointerX = e.clientX;
+      lastRawPointerY = e.clientY;
+      lastActivityTime = performance.now();
       setPointerX(e.clientX);
       setPointerY(e.clientY);
       setPointerActive(1);
@@ -182,6 +223,9 @@ export function GeoBgCanvas() {
       const currentY = window.scrollY;
       const dt = Math.max(12, now - lastScrollTime);
       const rawVel = Math.max(-45, Math.min(45, ((currentY - lastRawScrollY) / dt) * 16));
+      if (Math.abs(currentY - lastRawScrollY) >= 1) {
+        lastActivityTime = now;
+      }
       lastRawScrollY = currentY;
       lastScrollTime = now;
 
@@ -189,11 +233,16 @@ export function GeoBgCanvas() {
       setScrollVel(rawVel);
     };
 
+    const onWheel = () => {
+      if (overlayRef.current === "none") return;
+      lastActivityTime = performance.now();
+    };
+
     // --- Preset Renderers (Zero shadowBlur, layered alpha strokes for 60fps) ---
 
     const drawModularGrid = (
       dt: number,
-      elapsed: number,
+      isIdle: boolean,
       waves: readonly OverlayWaveState[],
       oneShotAlpha?: number,
     ) => {
@@ -204,6 +253,27 @@ export function GeoBgCanvas() {
         ? 0
         : wrapOffset(scrollMotion.y * 0.14 + scrollMotion.velocity * 0.4, cellSize * 2);
       const radius = Math.min(285, Math.max(200, width * 0.19));
+
+      // Collect visible cell indices for smooth ambient idle glow spawning
+      const visibleIndices: number[] = [];
+      if (!isOneShot) {
+        for (let i = 0; i < cells.length; i++) {
+          const cell = cells[i];
+          let y = cell.y - driftY;
+          if (y + cell.h < -cellSize) y += totalHeight;
+          if (y + cell.h >= 12 && y <= height - 12 && cell.x + cell.w >= 12 && cell.x <= width - 12) {
+            visibleIndices.push(i);
+          }
+        }
+        stepIdleGlowSystem(
+          idleSystem,
+          dt,
+          isIdle && !prefersReducedMotion,
+          visibleIndices,
+          OVERLAY_IDLE_CONFIGS.grid,
+        );
+      }
+      const idleMap = isOneShot ? null : buildIdleIntensityMap(idleSystem);
 
       // Subtle warm/accent radial pool under active pointer (no shadowBlur)
       if (!isOneShot && pointer.active > 0.02) {
@@ -247,8 +317,9 @@ export function GeoBgCanvas() {
         ctx.stroke();
       }
 
-      // Pass 2: Cursor proximity highlight + diagonal signature wave cascade
+      // Pass 2: Cursor proximity + smooth idle tile glows + diagonal signature wave cascade
       const hasWaves = waves.length > 0;
+      let maxIdleGlow = 0;
       for (let i = 0; i < cells.length; i++) {
         const cell = cells[i];
         let y = cell.y - driftY;
@@ -259,74 +330,103 @@ export function GeoBgCanvas() {
         const cy = y + cell.h * 0.5;
 
         let cursorEnergy = 0;
+        let idleEnergy = 0;
         if (!isOneShot) {
           let target = 0;
           if (pointer.active > 0.01) {
             target = computeProximityFalloff(cx - pointer.x, cy - pointer.y, radius) * pointer.active;
           }
-
-          // Ultra-faint ambient architectural shimmer on ~12% of cells so the grid breathes subtly
-          const ambientPulse =
-            Math.sin(elapsed * 0.45 + cell.phase) > 0.92
-              ? (Math.sin(elapsed * 0.45 + cell.phase) - 0.92) * 1.35
-              : 0;
-
-          cell.energy = stepCellEnergy(cell.energy, Math.max(target, ambientPulse * 0.35), dt);
+          cell.energy = stepCellEnergy(cell.energy, target, dt);
           cursorEnergy = cell.energy;
+          idleEnergy = idleMap?.get(i)?.intensity ?? 0;
+          if (idleEnergy > maxIdleGlow) maxIdleGlow = idleEnergy;
         }
 
         const wave = hasWaves
           ? sampleActiveWaves(cx, cy, waves)
           : { fill: 0, crest: 0, oneShotAlpha: 0 };
 
-        const e = Math.max(cursorEnergy, wave.fill);
+        const ambientOrCursor = Math.max(cursorEnergy, idleEnergy);
+        const e = Math.max(ambientOrCursor, wave.fill);
         if (e < 0.01 && wave.crest < 0.01) continue;
 
         const accent = pal.accents[cell.accentIndex];
         const crestAccent = pal.accents[(cell.accentIndex + 1) % 3];
 
-        // Lush translucent interior fill (0.14–0.22 on wave pass; subtle on hover)
-        const hoverFill = cursorEnergy * (pal.isDark ? 0.165 : 0.095);
+        // Lush translucent interior fill
+        const hoverFill = ambientOrCursor * (pal.isDark ? 0.21 : 0.135);
         const waveFill =
           wave.fill * (pal.isDark ? 0.185 : 0.145) + wave.crest * (pal.isDark ? 0.045 : 0.035);
-        const fillAlpha = Math.min(0.23, Math.max(hoverFill, waveFill));
+        const fillAlpha = Math.min(0.26, Math.max(hoverFill, waveFill));
         ctx.fillStyle = rgba(accent, fillAlpha);
         ctx.fillRect(cell.x + 1, y + 1, cell.w - 1, cell.h - 1);
 
+        // Soft inner backlit bloom for idle glowing tiles
+        if (idleEnergy > 0.08) {
+          const bloomR = Math.max(cell.w, cell.h) * 0.75;
+          const cellGlow = ctx.createRadialGradient(cx, cy, 2, cx, cy, bloomR);
+          cellGlow.addColorStop(0, rgba(accent, idleEnergy * (pal.isDark ? 0.22 : 0.14)));
+          cellGlow.addColorStop(1, "rgba(0,0,0,0)");
+          ctx.fillStyle = cellGlow;
+          ctx.fillRect(cell.x + 1, y + 1, cell.w - 1, cell.h - 1);
+        }
+
         // Soft outer luminous halo stroke (layered alpha — zero shadowBlur cost)
-        ctx.lineWidth = 3.2 + wave.crest * 1.4;
+        ctx.lineWidth = 3.8 + wave.crest * 1.4;
         ctx.strokeStyle = rgba(
           wave.crest > 0.35 ? crestAccent : accent,
-          Math.min(0.28, e * (pal.isDark ? 0.18 : 0.12) + wave.crest * 0.1),
+          Math.min(0.32, e * (pal.isDark ? 0.24 : 0.16) + wave.crest * 0.1),
         );
         ctx.strokeRect(cell.x + 0.5, y + 0.5, cell.w, cell.h);
 
-        // Crisp illuminated architectural border (boosted to 0.55–0.75 on wave sweep)
+        // Crisp illuminated architectural border
         const borderAlpha = Math.min(
-          0.78,
-          0.08 + e * (pal.isDark ? 0.66 : 0.54) + wave.crest * 0.16,
+          0.84,
+          0.1 + e * (pal.isDark ? 0.72 : 0.58) + wave.crest * 0.16,
         );
-        ctx.lineWidth = 1.15 + wave.crest * 0.45;
+        ctx.lineWidth = 1.25 + wave.crest * 0.45;
         ctx.strokeStyle = rgba(accent, borderAlpha);
         ctx.strokeRect(cell.x + 0.5, y + 0.5, cell.w, cell.h);
 
         // Subtle vertex highlight ticks on strongly illuminated cells
-        if (e > 0.45) {
-          const tick = 5;
-          const tickAlpha = Math.min(0.88, (e - 0.45) * 1.2 + wave.crest * 0.25);
+        if (e > 0.38) {
+          const tick = 5.5;
+          const tickAlpha = Math.min(0.92, (e - 0.38) * 1.2 + wave.crest * 0.25);
           ctx.fillStyle = rgba(accent, tickAlpha);
           ctx.fillRect(cell.x - 0.5, y - 0.5, tick, 1.5);
           ctx.fillRect(cell.x - 0.5, y - 0.5, 1.5, tick);
         }
       }
+
+      if (!isOneShot) {
+        syncIdleDataAttrs(isIdle, idleSystem.sparks.length, maxIdleGlow);
+      }
     };
 
-    const drawIsometricMesh = (dt: number, waves: readonly OverlayWaveState[]) => {
+    const drawIsometricMesh = (dt: number, isIdle: boolean, waves: readonly OverlayWaveState[]) => {
       const pal = paletteRef.current;
       const { diamonds, tileH, totalHeight } = isoGeo;
       const driftY = wrapOffset(scrollMotion.y * 0.16 + scrollMotion.velocity * 0.5, tileH);
       const radius = Math.min(265, Math.max(185, width * 0.18));
       const hasWaves = waves.length > 0;
+
+      const visibleIndices: number[] = [];
+      for (let i = 0; i < diamonds.length; i++) {
+        const d = diamonds[i];
+        let cy = d.cy - driftY;
+        if (cy + d.halfH < -tileH) cy += totalHeight;
+        if (cy + d.halfH >= 12 && cy - d.halfH <= height - 12 && d.cx >= 0 && d.cx <= width) {
+          visibleIndices.push(i);
+        }
+      }
+      stepIdleGlowSystem(
+        idleSystem,
+        dt,
+        isIdle && !prefersReducedMotion,
+        visibleIndices,
+        OVERLAY_IDLE_CONFIGS.isometric,
+      );
+      const idleMap = buildIdleIntensityMap(idleSystem);
 
       // Pass 1: Resting isometric wireframe hairlines
       ctx.beginPath();
@@ -351,7 +451,8 @@ export function GeoBgCanvas() {
       ctx.strokeStyle = rgba(pal.isDark ? pal.ink : pal.line, pal.isDark ? 0.055 : 0.36);
       ctx.stroke();
 
-      // Pass 2: Highlighted isometric facets & edges near cursor + diagonal wave cascade
+      // Pass 2: Highlighted isometric facets & edges near cursor + smooth idle glows + wave cascade
+      let maxIdleGlow = 0;
       for (let i = 0; i < diamonds.length; i++) {
         const d = diamonds[i];
         let cy = d.cy - driftY;
@@ -364,10 +465,14 @@ export function GeoBgCanvas() {
             : 0;
         d.energy = stepCellEnergy(d.energy, target, dt);
 
+        const idleEnergy = idleMap.get(i)?.intensity ?? 0;
+        if (idleEnergy > maxIdleGlow) maxIdleGlow = idleEnergy;
+
         const wave = hasWaves
           ? sampleActiveWaves(d.cx, cy, waves)
           : { fill: 0, crest: 0, oneShotAlpha: 0 };
-        const e = Math.max(d.energy, wave.fill);
+        const ambientOrCursor = Math.max(d.energy, idleEnergy);
+        const e = Math.max(ambientOrCursor, wave.fill);
         if (e < 0.012 && wave.crest < 0.012) continue;
 
         const accent = pal.accents[d.accentIndex];
@@ -380,38 +485,40 @@ export function GeoBgCanvas() {
         ctx.closePath();
 
         const fillAlpha = Math.min(
-          0.22,
+          0.25,
           Math.max(
-            d.energy * (pal.isDark ? 0.14 : 0.08),
+            ambientOrCursor * (pal.isDark ? 0.195 : 0.125),
             wave.fill * (pal.isDark ? 0.175 : 0.135) + wave.crest * 0.04,
           ),
         );
         ctx.fillStyle = rgba(accent, fillAlpha);
         ctx.fill();
 
-        ctx.lineWidth = 3 + wave.crest * 1.2;
-        ctx.strokeStyle = rgba(accent, Math.min(0.24, e * 0.15 + wave.crest * 0.08));
+        ctx.lineWidth = 3.6 + wave.crest * 1.2;
+        ctx.strokeStyle = rgba(accent, Math.min(0.3, e * (pal.isDark ? 0.22 : 0.15) + wave.crest * 0.08));
         ctx.stroke();
 
-        ctx.lineWidth = 1.15 + wave.crest * 0.4;
+        ctx.lineWidth = 1.25 + wave.crest * 0.4;
         ctx.strokeStyle = rgba(
           accent,
-          Math.min(0.76, 0.08 + e * (pal.isDark ? 0.64 : 0.52) + wave.crest * 0.15),
+          Math.min(0.82, 0.1 + e * (pal.isDark ? 0.7 : 0.56) + wave.crest * 0.15),
         );
         ctx.stroke();
 
-        if (d.hasSpine && wave.fill > 0.18) {
+        if (d.hasSpine && Math.max(wave.fill, idleEnergy) > 0.14) {
           ctx.beginPath();
           ctx.moveTo(d.cx, cy - d.halfH);
           ctx.lineTo(d.cx, cy + d.halfH);
-          ctx.lineWidth = 1;
-          ctx.strokeStyle = rgba(accent, wave.fill * 0.42);
+          ctx.lineWidth = 1.1;
+          ctx.strokeStyle = rgba(accent, Math.max(wave.fill, idleEnergy) * 0.52);
           ctx.stroke();
         }
       }
+
+      syncIdleDataAttrs(isIdle, idleSystem.sparks.length, maxIdleGlow);
     };
 
-    const drawConstellation = (dt: number, waves: readonly OverlayWaveState[]) => {
+    const drawConstellation = (dt: number, isIdle: boolean, waves: readonly OverlayWaveState[]) => {
       const pal = paletteRef.current;
       const { nodes, linkDistance } = constellationGeo;
       const linkSq = linkDistance * linkDistance;
@@ -421,6 +528,7 @@ export function GeoBgCanvas() {
 
       const nodeWaveFill = new Float32Array(nodes.length);
       const nodeWaveCrest = new Float32Array(nodes.length);
+      const visibleIndices: number[] = [];
 
       for (let i = 0; i < nodes.length; i++) {
         const n = nodes[i];
@@ -431,6 +539,9 @@ export function GeoBgCanvas() {
           if (n.x > width + 20) n.x = -20;
           if (n.y < -20) n.y = height + 20;
           if (n.y > height + 20) n.y = -20;
+        }
+        if (n.x >= 20 && n.x <= width - 20 && n.y >= 20 && n.y <= height - 20) {
+          visibleIndices.push(i);
         }
         const target =
           pointer.active > 0.01
@@ -445,10 +556,27 @@ export function GeoBgCanvas() {
         }
       }
 
-      // Draw resting & wave/cursor illuminated triangulation edges
+      stepIdleGlowSystem(
+        idleSystem,
+        dt,
+        isIdle && !prefersReducedMotion,
+        visibleIndices,
+        OVERLAY_IDLE_CONFIGS.constellation,
+      );
+      const idleMap = buildIdleIntensityMap(idleSystem);
+
+      let maxIdleGlow = 0;
+      const nodeIdle = new Float32Array(nodes.length);
+      for (let i = 0; i < nodes.length; i++) {
+        const glow = idleMap.get(i)?.intensity ?? 0;
+        nodeIdle[i] = glow;
+        if (glow > maxIdleGlow) maxIdleGlow = glow;
+      }
+
+      // Draw resting & wave/cursor/idle illuminated triangulation edges
       for (let i = 0; i < nodes.length; i++) {
         const a = nodes[i];
-        const aEnergy = Math.max(a.energy, nodeWaveFill[i]);
+        const aEnergy = Math.max(a.energy, nodeIdle[i], nodeWaveFill[i]);
         for (let j = i + 1; j < nodes.length; j++) {
           const b = nodes[j];
           const dx = a.x - b.x;
@@ -457,7 +585,7 @@ export function GeoBgCanvas() {
           if (distSq > linkSq) continue;
 
           const proxFactor = 1 - Math.sqrt(distSq) / linkDistance;
-          const bEnergy = Math.max(b.energy, nodeWaveFill[j]);
+          const bEnergy = Math.max(b.energy, nodeIdle[j], nodeWaveFill[j]);
           const pairEnergy = Math.max(aEnergy, bEnergy);
           const pairCrest = Math.max(nodeWaveCrest[i], nodeWaveCrest[j]);
 
@@ -466,7 +594,7 @@ export function GeoBgCanvas() {
           ctx.lineTo(b.x, b.y);
 
           if (pairEnergy > 0.04) {
-            const accent = pal.accents[a.accentIndex];
+            const accent = pal.accents[aEnergy >= bEnergy ? a.accentIndex : b.accentIndex];
             ctx.lineWidth = 1.15 + pairCrest * 0.7;
             ctx.strokeStyle = rgba(
               accent,
@@ -486,11 +614,11 @@ export function GeoBgCanvas() {
         }
       }
 
-      // Draw vertices + wave bloom rings + subtle cursor links
+      // Draw vertices + idle/wave bloom rings + subtle cursor links
       for (let i = 0; i < nodes.length; i++) {
         const n = nodes[i];
         const accent = pal.accents[n.accentIndex];
-        const e = Math.max(n.energy, nodeWaveFill[i]);
+        const e = Math.max(n.energy, nodeIdle[i], nodeWaveFill[i]);
         const crest = nodeWaveCrest[i];
 
         if (n.energy > 0.12 && pointer.active > 0.05) {
@@ -502,30 +630,55 @@ export function GeoBgCanvas() {
           ctx.stroke();
         }
 
-        if (e > 0.06) {
+        if (e > 0.04) {
           ctx.beginPath();
-          ctx.arc(n.x, n.y, n.radius + 5 * e + crest * 4, 0, Math.PI * 2);
-          ctx.fillStyle = rgba(accent, Math.min(0.28, e * 0.2 + crest * 0.12));
+          ctx.arc(n.x, n.y, n.radius + 9.5 * e + crest * 4, 0, Math.PI * 2);
+          ctx.fillStyle = rgba(accent, Math.min(0.32, e * 0.24 + crest * 0.12));
           ctx.fill();
+
+          if (nodeIdle[i] > 0.12) {
+            ctx.beginPath();
+            ctx.arc(n.x, n.y, n.radius + 4.5 * nodeIdle[i], 0, Math.PI * 2);
+            ctx.strokeStyle = rgba(accent, Math.min(0.72, nodeIdle[i] * 0.62));
+            ctx.lineWidth = 1;
+            ctx.stroke();
+          }
         }
 
         ctx.beginPath();
-        ctx.arc(n.x, n.y, n.radius + e * 1.4 + crest * 0.9, 0, Math.PI * 2);
+        ctx.arc(n.x, n.y, n.radius + e * 2.0 + crest * 0.9, 0, Math.PI * 2);
         ctx.fillStyle =
           e > 0.04
-            ? rgba(accent, Math.min(0.95, 0.28 + e * 0.68))
+            ? rgba(accent, Math.min(0.98, 0.34 + e * 0.66))
             : rgba(pal.isDark ? pal.ink : pal.line, pal.isDark ? 0.14 : 0.42);
         ctx.fill();
       }
+
+      syncIdleDataAttrs(isIdle, idleSystem.sparks.length, maxIdleGlow);
     };
 
-    const drawRadialCrosshairs = (elapsed: number, waves: readonly OverlayWaveState[]) => {
+    const drawRadialCrosshairs = (
+      dt: number,
+      elapsed: number,
+      isIdle: boolean,
+      waves: readonly OverlayWaveState[],
+    ) => {
       const pal = paletteRef.current;
       const { centerX, centerY, rings } = radialGeo;
       const scrollAngle = scrollMotion.y * 0.00055 + scrollMotion.velocity * 0.0025;
       const pointerDistFromCenter = Math.hypot(pointer.x - centerX, pointer.y - centerY);
       const pointerAngle = Math.atan2(pointer.y - centerY, pointer.x - centerX);
       const hasWaves = waves.length > 0;
+
+      const ringCandidates = Array.from({ length: rings.length }, (_, idx) => idx);
+      stepIdleGlowSystem(
+        idleSystem,
+        dt,
+        isIdle && !prefersReducedMotion,
+        ringCandidates,
+        OVERLAY_IDLE_CONFIGS.radial,
+      );
+      const idleMap = buildIdleIntensityMap(idleSystem);
 
       // Subtle architectural crosshair axes
       ctx.beginPath();
@@ -562,6 +715,7 @@ export function GeoBgCanvas() {
         }
       }
 
+      let maxIdleGlow = 0;
       for (let i = 0; i < rings.length; i++) {
         const ring = rings[i];
         const rotation =
@@ -574,6 +728,11 @@ export function GeoBgCanvas() {
         const ringDelta = Math.abs(pointerDistFromCenter - ring.radius);
         const cursorRingEnergy =
           pointer.active > 0.02 ? Math.max(0, 1 - ringDelta / 92) * pointer.active : 0;
+
+        // Smooth ambient idle glow when static
+        const idleSpark = idleMap.get(i);
+        const idleRingEnergy = idleSpark?.intensity ?? 0;
+        if (idleRingEnergy > maxIdleGlow) maxIdleGlow = idleRingEnergy;
 
         // Sample wave along ring's upper-left-to-lower-right diagonal chord
         let waveRingFill = 0;
@@ -592,16 +751,16 @@ export function GeoBgCanvas() {
           waveRingFill = Math.max(topSample.fill, botSample.fill);
           waveRingCrest = Math.max(topSample.crest, botSample.crest);
         }
-        const ringEnergy = Math.max(cursorRingEnergy, waveRingFill);
+        const ringEnergy = Math.max(cursorRingEnergy, idleRingEnergy, waveRingFill);
 
         // Full base hairline ring
         ctx.save();
         ctx.setLineDash(ring.dash);
         ctx.beginPath();
         ctx.arc(centerX, centerY, ring.radius, 0, Math.PI * 2);
-        ctx.lineWidth = 1 + waveRingCrest * 0.8;
+        ctx.lineWidth = 1 + waveRingCrest * 0.8 + idleRingEnergy * 0.45;
         ctx.strokeStyle =
-          ringEnergy > 0.06
+          ringEnergy > 0.04
             ? rgba(
                 accent,
                 Math.min(0.72, 0.08 + ringEnergy * (pal.isDark ? 0.52 : 0.4) + waveRingCrest * 0.15),
@@ -632,10 +791,43 @@ export function GeoBgCanvas() {
         }
         ctx.lineWidth = 1;
         ctx.strokeStyle =
-          ringEnergy > 0.12
+          ringEnergy > 0.1
             ? rgba(accent, Math.min(0.75, 0.16 + ringEnergy * 0.52))
             : rgba(pal.isDark ? pal.ink : pal.line, pal.isDark ? 0.05 : 0.24);
         ctx.stroke();
+
+        // Smooth ambient idle orbital arc + crosshair flare on glowing radial rings
+        if (idleSpark && idleRingEnergy > 0.02) {
+          const sweepAngle = idleSpark.angle + elapsed * 0.16 * ring.speedFactor;
+          const halfSpan = 0.34 + idleRingEnergy * 0.44;
+
+          ctx.beginPath();
+          ctx.arc(centerX, centerY, ring.radius, sweepAngle - halfSpan, sweepAngle + halfSpan);
+          ctx.lineWidth = 6.0;
+          ctx.strokeStyle = rgba(accent, idleRingEnergy * (pal.isDark ? 0.26 : 0.18));
+          ctx.stroke();
+          ctx.lineWidth = 2.0;
+          ctx.strokeStyle = rgba(accent, idleRingEnergy * (pal.isDark ? 0.86 : 0.68));
+          ctx.stroke();
+
+          // Focal crosshair (+) node & soft circular bloom riding the illuminated arc
+          const fx = centerX + Math.cos(sweepAngle) * ring.radius;
+          const fy = centerY + Math.sin(sweepAngle) * ring.radius;
+          ctx.beginPath();
+          ctx.arc(fx, fy, 4 + idleRingEnergy * 9, 0, Math.PI * 2);
+          ctx.fillStyle = rgba(accent, idleRingEnergy * (pal.isDark ? 0.28 : 0.2));
+          ctx.fill();
+
+          const arm = 6 + idleRingEnergy * 5;
+          ctx.beginPath();
+          ctx.moveTo(fx - arm, fy);
+          ctx.lineTo(fx + arm, fy);
+          ctx.moveTo(fx, fy - arm);
+          ctx.lineTo(fx, fy + arm);
+          ctx.lineWidth = 1.4;
+          ctx.strokeStyle = rgba(accent, idleRingEnergy * (pal.isDark ? 0.92 : 0.72));
+          ctx.stroke();
+        }
 
         // Cursor-aligned glowing arc indicator
         if (cursorRingEnergy > 0.1) {
@@ -649,14 +841,22 @@ export function GeoBgCanvas() {
           ctx.stroke();
         }
       }
+
+      syncIdleDataAttrs(isIdle, idleSystem.sparks.length, maxIdleGlow);
     };
 
-    const drawFrame = (dt: number, elapsed: number) => {
+    const drawFrame = (dt: number, elapsed: number, isIdle: boolean) => {
       ctx.clearRect(0, 0, width, height);
       const activeOverlay = overlayRef.current;
       const waves = getWaveStates();
 
+      if (activeOverlay !== lastIdleOverlay) {
+        idleSystem.sparks.length = 0;
+        lastIdleOverlay = activeOverlay;
+      }
+
       if (activeOverlay === "none") {
+        syncIdleDataAttrs(false, 0, 0);
         if (waves.length === 0) return;
         let maxOneShotAlpha = 0;
         for (let i = 0; i < waves.length; i++) {
@@ -665,18 +865,18 @@ export function GeoBgCanvas() {
           }
         }
         if (maxOneShotAlpha <= 0.002) return;
-        drawModularGrid(dt, elapsed, waves, maxOneShotAlpha);
+        drawModularGrid(dt, false, waves, maxOneShotAlpha);
         return;
       }
 
       if (activeOverlay === "grid") {
-        drawModularGrid(dt, elapsed, waves);
+        drawModularGrid(dt, isIdle, waves);
       } else if (activeOverlay === "isometric") {
-        drawIsometricMesh(dt, waves);
+        drawIsometricMesh(dt, isIdle, waves);
       } else if (activeOverlay === "constellation") {
-        drawConstellation(dt, waves);
+        drawConstellation(dt, isIdle, waves);
       } else if (activeOverlay === "radial") {
-        drawRadialCrosshairs(elapsed, waves);
+        drawRadialCrosshairs(dt, elapsed, isIdle, waves);
       }
     };
 
@@ -704,7 +904,7 @@ export function GeoBgCanvas() {
           ctx.clearRect(0, 0, width, height);
           setRenderState("paused");
         } else if (prefersReducedMotion && !hasWaves) {
-          drawFrame(0.016, 0);
+          drawFrame(0.016, 0, false);
           setRenderState("static");
         } else {
           setRenderState("paused");
@@ -720,7 +920,18 @@ export function GeoBgCanvas() {
         scrollMotion.velocity *= 0.9;
       }
 
-      drawFrame(dt, elapsed);
+      // Page is considered static/idle once pointer & scroll have been still for IDLE_DELAY_MS
+      const isIdle =
+        now - lastActivityTime >= IDLE_DELAY_MS && Math.abs(scrollMotion.velocity) < 0.2;
+      if (isIdle && !wasIdle) {
+        wasIdle = true;
+        // Gently soften the stationary cursor halo so ambient random glows take center stage
+        setPointerActive(0);
+      } else if (!isIdle && wasIdle) {
+        wasIdle = false;
+      }
+
+      drawFrame(dt, elapsed, isIdle);
       rafId = window.requestAnimationFrame(tick);
     };
 
@@ -739,7 +950,7 @@ export function GeoBgCanvas() {
       }
       if (prefersReducedMotion && !hasWaves) {
         stopLoop();
-        drawFrame(0.016, 0);
+        drawFrame(0.016, 0, false);
         setRenderState("static");
         return;
       }
@@ -800,6 +1011,7 @@ export function GeoBgCanvas() {
     window.addEventListener("pointermove", onPointerMove, { passive: true });
     window.addEventListener("pointerleave", onPointerLeave, { passive: true });
     window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("wheel", onWheel, { passive: true });
     document.addEventListener("visibilitychange", onVisibilityChange);
 
     // Expose hook so overlay changes from React immediately trigger syncLoopState
@@ -812,12 +1024,14 @@ export function GeoBgCanvas() {
       registerOverlayWaveHandler(null);
       activeWaves.forEach((entry) => entry.timeline.kill());
       activeWaves = [];
+      idleSystem.sparks.length = 0;
       stopLoop();
       window.clearTimeout(resizeTimer);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerleave", onPointerLeave);
       window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("wheel", onWheel);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("geo-bg:sync", onOverlaySync);
       gsap.killTweensOf(pointer);
