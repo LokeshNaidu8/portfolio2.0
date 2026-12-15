@@ -35,7 +35,7 @@ export const SITE = {
     "Software Developer at SearchIQ (Andheri, Mumbai) scaling real-time ad-event pipelines with AWS Kinesis/SQS and Apache Pinot alongside Django, DRF, and PostgreSQL.",
   socials: [
     { label: "GitHub", href: "https://github.com/LokeshNaidu8" },
-    { label: "LinkedIn", href: "https://www.linkedin.com/in/lokesh-naidu-001735184/" },
+    { label: "LinkedIn", href: "https://www.linkedin.com/in/lokeshwaran-naidu" },
     { label: "X / Twitter", href: "https://twitter.com/Lokesh_WN" },
     { label: "Instagram", href: "https://www.instagram.com/lokesh_warren/" },
     { label: "SoundCloud", href: "https://soundcloud.com/lew-naidu" },
@@ -257,8 +257,8 @@ export const CONNECT_PLATFORMS: SocialPlatform[] = [
   {
     id: "linkedin",
     name: "LinkedIn",
-    handle: "in/lokesh-naidu-001735184",
-    href: "https://www.linkedin.com/in/lokesh-naidu-001735184/",
+    handle: "in/lokeshwaran-naidu",
+    href: "https://www.linkedin.com/in/lokeshwaran-naidu",
     tagline: "Recruiters, architects & polite corporate banter.",
     gradient: "from-[#0A66C2] to-[#3B82F6]",
     span: "md:col-span-2",

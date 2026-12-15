@@ -9,6 +9,8 @@ import { usePalette } from "@/components/theme/theme-context";
 import { ThemeStudio } from "@/components/theme/theme-studio";
 import { TransitionLink } from "@/components/transition/transition-link";
 import { useTransitionRouter } from "@/components/transition/transition-provider";
+import { IdleRoamPortal } from "@/components/nav/idle-roam-portal";
+import { PlayfulBrandWordmark } from "@/components/nav/playful-brand-wordmark";
 import { evaluateNavbarScroll, type NavbarScrollState } from "@/lib/navbar-scroll";
 import {
   NAVBAR_ROUTES,
@@ -16,7 +18,7 @@ import {
   computeScrollProgress,
   resolveShortcutRoute,
 } from "@/lib/navbar-telemetry";
-import { SITE } from "@/lib/site";
+import { useIdleAttention } from "@/lib/use-idle-attention";
 
 const RING_RADIUS = 23;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
@@ -59,6 +61,20 @@ export function MorphingGlassNavbar() {
   const brandPulseRef = useRef<gsap.core.Timeline | null>(null);
   const ringProgressRef = useRef<SVGCircleElement>(null);
   const itemRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  const {
+    activeMove: idleMove,
+    activeInnerPlay,
+    isRoaming,
+    rippleBurst,
+    roamClone,
+    roamCloneRef,
+    onBrandActivated,
+  } = useIdleAttention({
+    enabled: pathname === "/" && !isOpen,
+    targetRef: brandRef,
+    onTriggerWave: triggerOverlayWave,
+  });
 
   const activeRoute =
     NAVBAR_ROUTES.find((r) => r.href === pathname) ?? NAVBAR_ROUTES[0];
@@ -239,6 +255,7 @@ export function MorphingGlassNavbar() {
     e.preventDefault();
 
     if (pathname === "/") {
+      onBrandActivated();
       const target = brandRef.current ?? e.currentTarget;
       const rect = target.getBoundingClientRect();
       triggerOverlayWave({
@@ -329,6 +346,9 @@ export function MorphingGlassNavbar() {
             href="/"
             data-cursor="highlight"
             data-testid="brand-wave-trigger"
+            data-idle-move={idleMove}
+            data-idle-inner={activeInnerPlay}
+            data-idle-roaming={isRoaming ? "true" : "false"}
             onMouseEnter={() => {
               if (pathname !== "/") router.prefetch("/");
             }}
@@ -336,18 +356,24 @@ export function MorphingGlassNavbar() {
               if (pathname !== "/") router.prefetch("/");
             }}
             onClick={handleBrandClick}
-            className="glass-nav group relative flex h-11 cursor-pointer items-center rounded-full px-4 font-display text-base font-bold tracking-tight text-ink transition-colors duration-150 whitespace-nowrap shrink-0 sm:h-12 sm:px-5 sm:text-lg"
+            style={isRoaming ? { borderStyle: "dashed" } : undefined}
+            className={`glass-nav group relative flex h-11 cursor-pointer items-center rounded-full font-display text-base font-bold tracking-tight text-ink whitespace-nowrap shrink-0 sm:h-12 sm:text-lg ${
+              isRoaming ? "pointer-events-none border-dashed opacity-25" : ""
+            }`}
           >
-            <span className="nav-slot-label">
-              <span>
-                {SITE.name}
-                <span className="text-accent">.</span>
-              </span>
-              <span aria-hidden="true" className="text-accent">
-                {SITE.name}
-                <span className="text-ink">.</span>
-              </span>
-            </span>
+            {rippleBurst && rippleBurst.target === "navbar" && (
+              <span
+                key={rippleBurst.id}
+                aria-hidden="true"
+                data-testid="brand-idle-ripple"
+                style={{
+                  borderColor: rippleBurst.color,
+                  boxShadow: `0 0 18px ${rippleBurst.color}55`,
+                }}
+                className="idle-pill-ripple pointer-events-none absolute inset-0 rounded-full border-2"
+              />
+            )}
+            <PlayfulBrandWordmark dimmed={isRoaming} />
           </a>
           <ThemeStudio />
           <Tooltip
@@ -684,6 +710,17 @@ export function MorphingGlassNavbar() {
           </button>
         </div>
       </div>
+
+      {/* Full-screen overflow-hidden portal for roaming pill clone */}
+      <IdleRoamPortal
+        roamClone={roamClone}
+        roamCloneRef={roamCloneRef}
+        rippleBurst={rippleBurst}
+        onCloneActivate={(origin) => {
+          onBrandActivated();
+          triggerOverlayWave(origin);
+        }}
+      />
     </header>
   );
 }

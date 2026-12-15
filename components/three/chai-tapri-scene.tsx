@@ -14,10 +14,17 @@ import { attachStudioEnvironment, disposeSceneResources } from "./r3f-helpers";
 import { createMenuPlaqueTexture, createTapriTextures } from "./tapri-textures";
 import {
   buildChaiWala,
+  buildDynamicTeaStream,
   buildLokeshCustomer,
   buildRealisticCupRig,
   buildRealisticKettle,
 } from "./tapri-characters";
+import {
+  KETTLE_LOCAL_METRICS,
+  POUR_TOTAL_DURATION_SEC,
+  computeArmAimToTarget,
+  computeKettlePourPose,
+} from "@/lib/tapri-pour-math";
 
 export type TapriPhase = "idle" | "pouring" | "handing" | "celebrating";
 export type CameraView = "stall" | "menu" | "pour";
@@ -28,7 +35,7 @@ const CAMERA_PRESETS: Record<
 > = {
   stall: { pos: [0.32, 2.25, 5.75], target: [0.08, 1.28, -0.05] },
   menu: { pos: [2.45, 1.98, 3.85], target: [1.88, 1.56, -0.25] },
-  pour: { pos: [-0.82, 2.02, 3.35], target: [-0.28, 1.38, -0.45] },
+  pour: { pos: [-0.36, 1.88, 1.25], target: [-0.18, 1.52, -0.60] },
 };
 
 /**
@@ -57,6 +64,7 @@ export function ChaiTapriScene({
 
   // Store latest React props/callbacks in refs so state transitions NEVER recreate WebGLRenderer
   const phaseRef = useRef<TapriPhase>(phase);
+  const pourStartedAtRef = useRef<number>(0);
   const activeTierRef = useRef<ChaiTier>(activeTier);
   const onSelectTierRef = useRef(onSelectTier);
   const desiredCameraRef = useRef<{
@@ -71,8 +79,21 @@ export function ChaiTapriScene({
 
   useEffect(() => {
     phaseRef.current = phase;
-    if (phase === "pouring") setCameraView("pour");
-    if (phase === "celebrating") setCameraView("stall");
+    if (phase === "pouring") {
+      pourStartedAtRef.current = performance.now();
+      const pourPreset = CAMERA_PRESETS.pour;
+      desiredCameraRef.current.pos.set(...pourPreset.pos);
+      desiredCameraRef.current.target.set(...pourPreset.target);
+      desiredCameraRef.current.animating = true;
+      setCameraView("pour");
+    }
+    if (phase === "celebrating") {
+      const stallPreset = CAMERA_PRESETS.stall;
+      desiredCameraRef.current.pos.set(...stallPreset.pos);
+      desiredCameraRef.current.target.set(...stallPreset.target);
+      desiredCameraRef.current.animating = true;
+      setCameraView("stall");
+    }
     wakeLoopRef.current?.();
   }, [phase]);
 
@@ -152,7 +173,7 @@ export function ChaiTapriScene({
     controls.dampingFactor = 0.07;
     controls.enableZoom = false; // Never hijack page mouse-wheel scroll!
     controls.enablePan = false;
-    controls.minDistance = 2.8;
+    controls.minDistance = 1.3;
     controls.maxDistance = 8.8;
     controls.minPolarAngle = Math.PI / 6;
     controls.maxPolarAngle = Math.PI / 2.08;
@@ -553,17 +574,34 @@ export function ChaiTapriScene({
     boilingTea.position.y = 0.285;
     stoveGroup.add(boilingTea);
 
-    // Resting Hammered-Brass Kettle next to stove (disappears when Chai Wala picks it up to pour)
-    const restingKettle = buildRealisticKettle(brassMat, darkTimberMat, 0.88);
-    restingKettle.position.set(-0.34, 1.08, -0.18);
-    restingKettle.rotation.y = 0.45;
-    stallGroup.add(restingKettle);
+    // Active Counter Cup + contrasting dark teak saucer centered cleanly on the steel countertop
+    const cupSaucer = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.115, 0.095, 0.016, 20),
+      darkTimberMat,
+    );
+    cupSaucer.position.set(0.0, 1.082, -0.02);
+    stallGroup.add(cupSaucer);
 
-    // Active Counter Cup directly in front of Chai Wala under the pouring arc
     const counterCup = buildRealisticCupRig(activeTierRef.current);
-    counterCup.group.position.set(0.06, 1.08, 0.22);
-    counterCup.group.scale.setScalar(1.12);
+    counterCup.group.position.set(0.0, 1.09, -0.02);
+    counterCup.group.scale.setScalar(1.26);
     stallGroup.add(counterCup.group);
+
+    // Single World-Space Hammered-Brass Kettle (lifts smoothly from counter to above cup during pour)
+    const kettleRestWorld = new THREE.Vector3(-0.67, 1.145, -0.76);
+    const kettleRestRotY = 0.45;
+    const kettleRig = buildRealisticKettle(
+      brassMat,
+      darkTimberMat,
+      KETTLE_LOCAL_METRICS.pourScale,
+    );
+    kettleRig.group.position.copy(kettleRestWorld);
+    kettleRig.group.rotation.set(0, kettleRestRotY, 0);
+    scene.add(kettleRig.group);
+
+    // World-Space Zero-Allocation Dynamic Parabolic Tea Stream + Splash Droplets
+    const teaStream = buildDynamicTeaStream(activeTierRef.current.teaColor);
+    scene.add(teaStream.group);
 
     // Authentic Mumbai Cutting-Chai Wire Glass Carrier holding 4 ribbed clear glasses
     const rackGroup = new THREE.Group();
@@ -705,8 +743,8 @@ export function ChaiTapriScene({
     // =========================================================================
     // 5. ANATOMICAL REALISTIC CHARACTERS (CHAI WALA + LOKESH)
     // =========================================================================
-    const chaiWala = buildChaiWala(textures, brassMat, darkTimberMat, activeTierRef.current);
-    chaiWala.root.position.set(-0.35, 0.07, -1.24);
+    const chaiWala = buildChaiWala(textures, activeTierRef.current);
+    chaiWala.root.position.set(-0.35, 0.07, -1.22);
     scene.add(chaiWala.root);
 
     // Lokesh positioned at natural 3/4 stance so profile, glasses, headphones & counter props are all clear
@@ -879,10 +917,15 @@ export function ChaiTapriScene({
       if (!alive || !isInView || isDocHidden || loopScheduled) return;
       loopScheduled = true;
       if (isSoftwareGl) {
-        cancelAfterDraw = scheduleAfterDraw(renderer.getContext(), () => {
-          loopScheduled = false;
-          renderFrame();
-        }, 90);
+        const paceMs = phaseRef.current !== "idle" || desiredCameraRef.current.animating ? 16 : 90;
+        cancelAfterDraw = scheduleAfterDraw(
+          renderer.getContext(),
+          () => {
+            loopScheduled = false;
+            renderFrame();
+          },
+          paceMs,
+        );
       } else {
         rafId = window.requestAnimationFrame(() => {
           rafId = 0;
@@ -935,15 +978,23 @@ export function ChaiTapriScene({
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
 
+    // Pre-allocated scratch vectors for zero-GC pouring kinematics & world-space stream alignment
+    const cupRimWorld = new THREE.Vector3();
+    const cupTeaWorld = new THREE.Vector3();
+    const spoutWorld = new THREE.Vector3();
+    const handleGripWorld = new THREE.Vector3();
+    const shoulderWorld = new THREE.Vector3();
+    let lastFrameWallMs = performance.now();
+
     const updateCupMaterials = (tier: ChaiTier) => {
       const isGold = tier.cupStyle === "darjeeling-gold";
       for (const rig of [counterCup, chaiWala.handingCup, lokesh.celebrationCup]) {
         rig.bodyMat.color.set(tier.cupColor);
-        rig.bodyMat.roughness = isGold ? 0.22 : tier.cupStyle === "ooty-ceramic" ? 0.34 : 0.86;
+        rig.bodyMat.roughness = isGold ? 0.22 : tier.cupStyle === "ooty-ceramic" ? 0.34 : 0.84;
         rig.bodyMat.metalness = isGold ? 0.82 : 0.04;
         rig.teaMat.color.set(tier.teaColor);
       }
-      chaiWala.teaStreamMat.color.set(tier.teaColor);
+      teaStream.streamMat.color.set(tier.teaColor);
     };
 
     const animateSteam = (puffs: THREE.Mesh[], t: number, visible: boolean) => {
@@ -985,6 +1036,8 @@ export function ChaiTapriScene({
         return;
       }
 
+      const realDt = Math.min(Math.max((now - lastFrameWallMs) / 1000, 0.008), 0.25);
+      lastFrameWallMs = now;
       const dt = Math.min(clock.getDelta(), 0.05);
       const t = clock.elapsedTime;
 
@@ -994,8 +1047,6 @@ export function ChaiTapriScene({
       }
 
       // Visibility per choreography phase
-      restingKettle.visible = curPhase !== "pouring";
-      chaiWala.heldKettle.visible = curPhase === "pouring";
       counterCup.group.visible = curPhase === "idle" || curPhase === "pouring";
       chaiWala.handingCup.group.visible = curPhase === "handing";
       lokesh.celebrationCup.group.visible = curPhase === "celebrating";
@@ -1006,29 +1057,103 @@ export function ChaiTapriScene({
       gasFlame.scale.setScalar(0.97 + Math.sin(t * 14) * 0.03);
 
       // -----------------------------------------------------------------------
+      // WORLD-SPACE ELEVATED KETTLE POUR + DYNAMIC PARABOLIC GRAVITY TEA STREAM
+      // -----------------------------------------------------------------------
+      let targetTorsoLeanX = 0;
+      let activePourBlend = 0;
+
+      if (curPhase === "pouring") {
+        // Wall-clock elapsed time anchored in useEffect([phase]) so even low-FPS/software-WebGL stays synced
+        const pourElapsedSec = Math.max(0, (now - pourStartedAtRef.current) / 1000);
+        stallGroup.updateMatrixWorld(true);
+        counterCup.rimAnchor.getWorldPosition(cupRimWorld);
+
+        const pose = computeKettlePourPose({
+          cupRimPos: cupRimWorld,
+          restPos: kettleRestWorld,
+          restRotY: kettleRestRotY,
+          elapsedSec: pourElapsedSec,
+          totalDurationSec: POUR_TOTAL_DURATION_SEC,
+        });
+        activePourBlend = pose.pourBlend;
+        targetTorsoLeanX = 0.32 * pose.pourBlend;
+
+        kettleRig.group.position.set(pose.position.x, pose.position.y, pose.position.z);
+        kettleRig.group.rotation.set(0, pose.rotY, pose.tiltZ);
+        kettleRig.group.updateMatrixWorld(true);
+
+        counterCup.setFillLevel(pose.fillLevel, t, pose.streamStrength > 0.15);
+        counterCup.group.updateMatrixWorld(true);
+
+        kettleRig.spoutTip.getWorldPosition(spoutWorld);
+        counterCup.teaCenterAnchor.getWorldPosition(cupTeaWorld);
+        teaStream.update(spoutWorld, cupTeaWorld, pose.streamStrength, t);
+      } else {
+        kettleRig.group.position.x = THREE.MathUtils.damp(
+          kettleRig.group.position.x,
+          kettleRestWorld.x,
+          8,
+          dt,
+        );
+        kettleRig.group.position.y = THREE.MathUtils.damp(
+          kettleRig.group.position.y,
+          kettleRestWorld.y,
+          8,
+          dt,
+        );
+        kettleRig.group.position.z = THREE.MathUtils.damp(
+          kettleRig.group.position.z,
+          kettleRestWorld.z,
+          8,
+          dt,
+        );
+        kettleRig.group.rotation.y = THREE.MathUtils.damp(
+          kettleRig.group.rotation.y,
+          kettleRestRotY,
+          8,
+          dt,
+        );
+        kettleRig.group.rotation.z = THREE.MathUtils.damp(kettleRig.group.rotation.z, 0, 8, dt);
+        teaStream.group.visible = false;
+        counterCup.setFillLevel(1, t, false);
+      }
+
+      // -----------------------------------------------------------------------
       // REALISTIC ARTICULATED CHAI WALA ANIMATION (BREATHING + SHOULDER/ELBOW)
       // -----------------------------------------------------------------------
       chaiWala.torsoGroup.scale.y = 1 + Math.sin(t * 2.1) * 0.008;
+      chaiWala.torsoGroup.rotation.x = THREE.MathUtils.damp(
+        chaiWala.torsoGroup.rotation.x,
+        targetTorsoLeanX,
+        10,
+        realDt,
+      );
       const cwHeadYaw =
-        curPhase === "pouring" ? -0.14 : curPhase === "handing" ? 0.12 : Math.sin(t * 0.65) * 0.16;
-      const cwHeadPitch = curPhase === "pouring" ? 0.24 : curPhase === "handing" ? 0.1 : 0.04;
-      chaiWala.head.rotation.y = THREE.MathUtils.damp(chaiWala.head.rotation.y, cwHeadYaw, 5, dt);
-      chaiWala.head.rotation.x = THREE.MathUtils.damp(chaiWala.head.rotation.x, cwHeadPitch, 5, dt);
+        curPhase === "pouring" ? -0.06 : curPhase === "handing" ? 0.12 : Math.sin(t * 0.65) * 0.16;
+      const cwHeadPitch = curPhase === "pouring" ? 0.16 : curPhase === "handing" ? 0.1 : 0.04;
+      chaiWala.head.rotation.y = THREE.MathUtils.damp(chaiWala.head.rotation.y, cwHeadYaw, 7, realDt);
+      chaiWala.head.rotation.x = THREE.MathUtils.damp(chaiWala.head.rotation.x, cwHeadPitch, 7, realDt);
 
       let cwRShX = -0.18;
       let cwRShZ = -0.06;
       let cwRElX = -0.32;
       let cwLShX = -0.16;
       let cwLElX = -0.28;
-      let kettleTiltZ = 0;
 
       if (curPhase === "pouring") {
-        cwRShX = -0.92 + Math.sin(t * 3.6) * 0.04;
-        cwRShZ = -0.18;
-        cwRElX = -0.42;
-        cwLShX = -0.22;
-        cwLElX = -0.35;
-        kettleTiltZ = 0.72 + Math.sin(t * 3.6) * 0.04;
+        chaiWala.root.updateMatrixWorld(true);
+        chaiWala.rightShoulder.getWorldPosition(shoulderWorld);
+        kettleRig.rearHandleGrip.getWorldPosition(handleGripWorld);
+        const aim = computeArmAimToTarget(
+          shoulderWorld,
+          handleGripWorld,
+          chaiWala.torsoGroup.rotation.x,
+        );
+        cwRShX = THREE.MathUtils.lerp(-0.18, aim.shoulderX, Math.max(0.25, activePourBlend));
+        cwRShZ = THREE.MathUtils.lerp(-0.06, aim.shoulderZ, Math.max(0.25, activePourBlend));
+        cwRElX = THREE.MathUtils.lerp(-0.32, aim.elbowX, Math.max(0.25, activePourBlend));
+        cwLShX = -0.34;
+        cwLElX = -0.45;
       } else if (curPhase === "handing") {
         cwLShX = -0.88;
         cwLElX = -0.38;
@@ -1042,41 +1167,36 @@ export function ChaiTapriScene({
         cwLElX = -0.45;
       }
 
+      const armDt = curPhase === "pouring" ? realDt : dt;
       chaiWala.rightShoulder.rotation.x = THREE.MathUtils.damp(
         chaiWala.rightShoulder.rotation.x,
         cwRShX,
-        7,
-        dt,
+        14,
+        armDt,
       );
       chaiWala.rightShoulder.rotation.z = THREE.MathUtils.damp(
         chaiWala.rightShoulder.rotation.z,
         cwRShZ,
-        7,
-        dt,
+        14,
+        armDt,
       );
       chaiWala.rightElbow.rotation.x = THREE.MathUtils.damp(
         chaiWala.rightElbow.rotation.x,
         cwRElX,
-        7,
-        dt,
+        14,
+        armDt,
       );
       chaiWala.leftShoulder.rotation.x = THREE.MathUtils.damp(
         chaiWala.leftShoulder.rotation.x,
         cwLShX,
-        7,
-        dt,
+        8,
+        armDt,
       );
       chaiWala.leftElbow.rotation.x = THREE.MathUtils.damp(
         chaiWala.leftElbow.rotation.x,
         cwLElX,
-        7,
-        dt,
-      );
-      chaiWala.heldKettle.rotation.z = THREE.MathUtils.damp(
-        chaiWala.heldKettle.rotation.z,
-        kettleTiltZ,
         8,
-        dt,
+        armDt,
       );
 
       // -----------------------------------------------------------------------
@@ -1182,12 +1302,15 @@ export function ChaiTapriScene({
         entry.mesh.position.z = THREE.MathUtils.damp(entry.mesh.position.z, targetZ, 10, dt);
       }
 
-      // Smooth frame-rate-independent preset camera transitions
+      // Smooth frame-rate-independent preset camera transitions (uses realDt so software WebGL zooms crisply)
       if (desiredCameraRef.current.animating) {
-        const alpha = 1 - Math.exp(-5.5 * dt);
+        const speed = curPhase === "pouring" ? 11.5 : 7.5;
+        const alpha = 1 - Math.exp(-speed * realDt);
         camera.position.lerp(desiredCameraRef.current.pos, alpha);
         controls.target.lerp(desiredCameraRef.current.target, alpha);
-        if (camera.position.distanceTo(desiredCameraRef.current.pos) < 0.04) {
+        if (camera.position.distanceTo(desiredCameraRef.current.pos) < 0.03) {
+          camera.position.copy(desiredCameraRef.current.pos);
+          controls.target.copy(desiredCameraRef.current.target);
           desiredCameraRef.current.animating = false;
         }
       }

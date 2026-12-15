@@ -16,7 +16,7 @@ export const LOKESH_PROFILE = {
     email: "lokeshwaran8799@gmail.com",
     phone: "+91 9619330780",
     github: "https://github.com/LokeshNaidu8",
-    linkedin: "https://www.linkedin.com/in/lokesh-naidu-001735184/",
+    linkedin: "https://www.linkedin.com/in/lokeshwaran-naidu",
   },
   professional: {
     preferredLanguages: ["Python (absolute #1)", "JavaScript / TypeScript (ES6+)", "SQL", "C# (Unity)"],

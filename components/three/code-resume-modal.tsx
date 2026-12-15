@@ -282,7 +282,7 @@ function buildArchitectureJsonLines(): CodeLine[] {
       email: SITE.email,
       phone: SITE.phone,
       github: "https://github.com/LokeshNaidu8",
-      linkedin: "https://www.linkedin.com/in/lokesh-naidu-001735184/",
+      linkedin: "https://www.linkedin.com/in/lokeshwaran-naidu",
     },
     production_scale: {
       daily_ad_events: "1,000,000+ via AWS Kinesis/SQS",

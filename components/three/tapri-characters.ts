@@ -2,11 +2,40 @@ import * as THREE from "three";
 import type { ChaiTier } from "@/lib/site";
 import type { TapriTextureBundle } from "./tapri-textures";
 
+import {
+  KETTLE_LOCAL_METRICS,
+  computeGravityStreamCurvePoints,
+  type Vec3Like,
+} from "@/lib/tapri-pour-math";
+
 export interface CupRig {
   group: THREE.Group;
   bodyMat: THREE.MeshStandardMaterial;
   teaMat: THREE.MeshStandardMaterial;
+  teaSurface: THREE.Mesh;
+  foamRing: THREE.Mesh;
+  rimAnchor: THREE.Object3D;
+  teaCenterAnchor: THREE.Object3D;
   steamPuffs: THREE.Mesh[];
+  setFillLevel: (fill: number, rippleTime?: number, isPouring?: boolean) => void;
+}
+
+export interface KettleRig {
+  group: THREE.Group;
+  spoutTip: THREE.Object3D;
+  rearHandleGrip: THREE.Object3D;
+  bailHandleGrip: THREE.Object3D;
+}
+
+export interface DynamicTeaStreamRig {
+  group: THREE.Group;
+  streamMat: THREE.MeshStandardMaterial;
+  update: (
+    spoutWorld: THREE.Vector3,
+    cupTeaWorld: THREE.Vector3,
+    strength: number,
+    time: number,
+  ) => void;
 }
 
 export interface ChaiWalaRig {
@@ -15,11 +44,9 @@ export interface ChaiWalaRig {
   torsoGroup: THREE.Group;
   rightShoulder: THREE.Group;
   rightElbow: THREE.Group;
+  rightHand: THREE.Group;
   leftShoulder: THREE.Group;
   leftElbow: THREE.Group;
-  heldKettle: THREE.Group;
-  teaStream: THREE.Mesh;
-  teaStreamMat: THREE.MeshStandardMaterial;
   handingCup: CupRig;
 }
 
@@ -35,43 +62,70 @@ export interface LokeshRig {
 }
 
 /**
- * Sculpted LatheGeometry terracotta kulhad / ceramic chai cup with realistic lip rim and steam.
+ * Sculpted LatheGeometry terracotta kulhad / ceramic chai cup with hollow interior,
+ * dynamically rising tea level, frothy pour ripple ring, and steam wisps.
  */
 export function buildRealisticCupRig(tier: ChaiTier): CupRig {
   const group = new THREE.Group();
 
+  // Full outer wall + rolled lip + recessed hollow inner wall so rising chai is clearly visible
   const cupProfile = [
     new THREE.Vector2(0.0, 0.0),
     new THREE.Vector2(0.056, 0.0),
     new THREE.Vector2(0.062, 0.014),
-    new THREE.Vector2(0.072, 0.075),
-    new THREE.Vector2(0.088, 0.165),
-    new THREE.Vector2(0.095, 0.194),
-    new THREE.Vector2(0.091, 0.202),
-    new THREE.Vector2(0.081, 0.196),
-    new THREE.Vector2(0.076, 0.165),
+    new THREE.Vector2(0.073, 0.078),
+    new THREE.Vector2(0.089, 0.165),
+    new THREE.Vector2(0.097, 0.194),
+    new THREE.Vector2(0.092, 0.204),
+    new THREE.Vector2(0.083, 0.198),
+    new THREE.Vector2(0.075, 0.145),
+    new THREE.Vector2(0.062, 0.072),
+    new THREE.Vector2(0.048, 0.025),
+    new THREE.Vector2(0.0, 0.025),
   ];
 
   const isGold = tier.cupStyle === "darjeeling-gold";
   const bodyMat = new THREE.MeshStandardMaterial({
     color: tier.cupColor,
-    roughness: isGold ? 0.22 : tier.cupStyle === "ooty-ceramic" ? 0.34 : 0.86,
+    roughness: isGold ? 0.22 : tier.cupStyle === "ooty-ceramic" ? 0.34 : 0.84,
     metalness: isGold ? 0.82 : 0.04,
   });
 
-  const body = new THREE.Mesh(new THREE.LatheGeometry(cupProfile, 20), bodyMat);
+  const body = new THREE.Mesh(new THREE.LatheGeometry(cupProfile, 24), bodyMat);
   body.castShadow = true;
   group.add(body);
 
   const teaMat = new THREE.MeshStandardMaterial({
     color: tier.teaColor,
-    roughness: 0.18,
-    metalness: 0.08,
+    emissive: 0x5c2b0a,
+    emissiveIntensity: 0.14,
+    roughness: 0.16,
+    metalness: 0.06,
   });
-  const teaTop = new THREE.Mesh(new THREE.CircleGeometry(0.081, 18), teaMat);
-  teaTop.rotation.x = -Math.PI / 2;
-  teaTop.position.y = 0.184;
-  group.add(teaTop);
+  const teaSurface = new THREE.Mesh(new THREE.CircleGeometry(0.082, 20), teaMat);
+  teaSurface.rotation.x = -Math.PI / 2;
+  teaSurface.position.y = 0.184;
+  group.add(teaSurface);
+
+  // Creamy frothy ripple ring on top of tea surface during active pour
+  const foamMat = new THREE.MeshBasicMaterial({
+    color: 0xfde6c4,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  });
+  const foamRing = new THREE.Mesh(new THREE.RingGeometry(0.016, 0.044, 18), foamMat);
+  foamRing.rotation.x = -Math.PI / 2;
+  foamRing.position.y = 0.186;
+  group.add(foamRing);
+
+  const rimAnchor = new THREE.Object3D();
+  rimAnchor.position.set(0, 0.204, 0);
+  group.add(rimAnchor);
+
+  const teaCenterAnchor = new THREE.Object3D();
+  teaCenterAnchor.position.set(0, 0.184, 0);
+  group.add(teaCenterAnchor);
 
   // Soft rising steam wisps (shared lightweight geometry)
   const puffGeo = new THREE.SphereGeometry(0.028, 8, 8);
@@ -91,63 +145,319 @@ export function buildRealisticCupRig(tier: ChaiTier): CupRig {
     steamPuffs.push(puff);
   }
 
-  return { group, bodyMat, teaMat, steamPuffs };
+  const setFillLevel = (fill: number, rippleTime = 0, isPouring = false) => {
+    const clamped = Math.max(0.05, Math.min(1, fill));
+    const y = 0.042 + clamped * (0.184 - 0.042);
+    // Taper circle radius to hug inner cup wall smoothly at every fill height
+    const radiusScale = 0.65 + clamped * 0.35;
+    teaSurface.position.y = y;
+    teaSurface.scale.set(radiusScale, radiusScale, 1);
+    teaCenterAnchor.position.y = y;
+
+    foamRing.position.y = y + 0.003;
+    if (isPouring) {
+      const pulse = 0.72 + Math.sin(rippleTime * 15) * 0.26;
+      foamRing.scale.setScalar(radiusScale * pulse);
+      foamMat.opacity = 0.68;
+      foamRing.visible = true;
+    } else {
+      foamMat.opacity = 0;
+      foamRing.visible = false;
+    }
+  };
+
+  return {
+    group,
+    bodyMat,
+    teaMat,
+    teaSurface,
+    foamRing,
+    rimAnchor,
+    teaCenterAnchor,
+    steamPuffs,
+    setFillLevel,
+  };
 }
 
 /**
- * Sculpted traditional hammered-brass Mumbai chai kettle (LatheGeometry + TubeGeometry spout/handle).
+ * Sculpted traditional hammered-brass Mumbai chai kettle (ketli) with flared base,
+ * beaded shoulder collar, domed lid with teak finial, curved gooseneck pouring spout
+ * with brass lip, overhead carrying bail, and rear teakwood pouring D-handle.
  */
 export function buildRealisticKettle(
   brassMat: THREE.Material,
   handleMat: THREE.Material,
   scale = 1,
-): THREE.Group {
-  const kettle = new THREE.Group();
-  kettle.scale.setScalar(scale);
+): KettleRig {
+  const group = new THREE.Group();
+  group.scale.setScalar(scale);
 
+  // Primary brass body + flared stable foot + shoulder ridge + stepped lid dome
   const profile = [
     new THREE.Vector2(0.0, 0.0),
     new THREE.Vector2(0.145, 0.0),
-    new THREE.Vector2(0.165, 0.03),
-    new THREE.Vector2(0.155, 0.13),
-    new THREE.Vector2(0.125, 0.22),
-    new THREE.Vector2(0.115, 0.245),
-    new THREE.Vector2(0.128, 0.255),
-    new THREE.Vector2(0.095, 0.265),
-    new THREE.Vector2(0.035, 0.295),
-    new THREE.Vector2(0.0, 0.305),
+    new THREE.Vector2(0.156, 0.018),
+    new THREE.Vector2(0.168, 0.045),
+    new THREE.Vector2(0.16, 0.135),
+    new THREE.Vector2(0.132, 0.215),
+    new THREE.Vector2(0.118, 0.242),
+    new THREE.Vector2(0.132, 0.252),
+    new THREE.Vector2(0.124, 0.26),
+    new THREE.Vector2(0.098, 0.268),
+    new THREE.Vector2(0.05, 0.295),
+    new THREE.Vector2(0.0, 0.308),
   ];
-  const body = new THREE.Mesh(new THREE.LatheGeometry(profile, 22), brassMat);
+  const body = new THREE.Mesh(new THREE.LatheGeometry(profile, 24), brassMat);
   body.castShadow = true;
-  kettle.add(body);
+  group.add(body);
 
-  // Lid knob
-  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 10), handleMat);
-  knob.position.y = 0.315;
-  kettle.add(knob);
+  // Decorative brass waist bead ring for authentic hammered ketli silhouette
+  const waistBead = new THREE.Mesh(new THREE.TorusGeometry(0.158, 0.007, 8, 24), brassMat);
+  waistBead.rotation.x = Math.PI / 2;
+  waistBead.position.y = 0.115;
+  group.add(waistBead);
 
-  // Curved S-profile gooseneck pouring spout
+  // Turned dark-teak wooden lid knob + brass collar washer
+  const knobWasher = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.028, 0.012, 12), brassMat);
+  knobWasher.position.y = 0.308;
+  group.add(knobWasher);
+
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.024, 12, 10), handleMat);
+  knob.position.y = 0.326;
+  knob.scale.set(1.05, 0.85, 1.05);
+  group.add(knob);
+
+  // Sweeping S-profile gooseneck pouring spout extending along -X
   const spoutCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-0.13, 0.08, 0),
-    new THREE.Vector3(-0.21, 0.14, 0),
-    new THREE.Vector3(-0.25, 0.24, 0),
-    new THREE.Vector3(-0.29, 0.275, 0),
+    new THREE.Vector3(-0.135, 0.085, 0),
+    new THREE.Vector3(-0.215, 0.145, 0),
+    new THREE.Vector3(-0.262, 0.228, 0),
+    new THREE.Vector3(
+      KETTLE_LOCAL_METRICS.spoutTip.x,
+      KETTLE_LOCAL_METRICS.spoutTip.y,
+      KETTLE_LOCAL_METRICS.spoutTip.z,
+    ),
   ]);
-  const spout = new THREE.Mesh(new THREE.TubeGeometry(spoutCurve, 14, 0.019, 10, false), brassMat);
-  kettle.add(spout);
+  const spout = new THREE.Mesh(new THREE.TubeGeometry(spoutCurve, 16, 0.02, 10, false), brassMat);
+  spout.castShadow = true;
+  group.add(spout);
 
-  // Overhead arched wire & wooden-grip carrying handle
-  const handleCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0.0, 0.24, -0.125),
-    new THREE.Vector3(0.0, 0.39, -0.07),
-    new THREE.Vector3(0.0, 0.42, 0.0),
-    new THREE.Vector3(0.0, 0.39, 0.07),
-    new THREE.Vector3(0.0, 0.24, 0.125),
+  // Flared brass pouring lip ring + dark hollow opening at exact spout exit
+  const spoutLip = new THREE.Mesh(new THREE.TorusGeometry(0.021, 0.0055, 8, 14), brassMat);
+  spoutLip.position.set(
+    KETTLE_LOCAL_METRICS.spoutTip.x,
+    KETTLE_LOCAL_METRICS.spoutTip.y,
+    KETTLE_LOCAL_METRICS.spoutTip.z,
+  );
+  spoutLip.rotation.y = Math.PI / 2;
+  spoutLip.rotation.x = 0.55;
+  group.add(spoutLip);
+
+  // Exact spout exit anchor used to originate the world-space gravity tea stream
+  const spoutTip = new THREE.Object3D();
+  spoutTip.position.set(
+    KETTLE_LOCAL_METRICS.spoutTip.x - 0.008,
+    KETTLE_LOCAL_METRICS.spoutTip.y - 0.004,
+    KETTLE_LOCAL_METRICS.spoutTip.z,
+  );
+  group.add(spoutTip);
+
+  // Overhead arched brass wire bail + central turned wooden carry grip
+  const bailCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0.0, 0.245, -0.128),
+    new THREE.Vector3(0.0, 0.375, -0.075),
+    new THREE.Vector3(0.0, 0.405, 0.0),
+    new THREE.Vector3(0.0, 0.375, 0.075),
+    new THREE.Vector3(0.0, 0.245, 0.128),
   ]);
-  const handle = new THREE.Mesh(new THREE.TubeGeometry(handleCurve, 16, 0.013, 8, false), handleMat);
-  kettle.add(handle);
+  const bail = new THREE.Mesh(new THREE.TubeGeometry(bailCurve, 16, 0.009, 8, false), brassMat);
+  group.add(bail);
 
-  return kettle;
+  const bailWoodGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.11, 10), handleMat);
+  bailWoodGrip.rotation.x = Math.PI / 2;
+  bailWoodGrip.position.set(0, 0.405, 0);
+  group.add(bailWoodGrip);
+
+  // Rear ergonomic teak-and-brass pouring D-handle on +X side (what Chai Wala tilts with)
+  const rearHandleCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0.122, 0.23, 0),
+    new THREE.Vector3(0.205, 0.225, 0),
+    new THREE.Vector3(0.22, 0.145, 0),
+    new THREE.Vector3(0.195, 0.072, 0),
+    new THREE.Vector3(0.145, 0.058, 0),
+  ]);
+  const rearHandle = new THREE.Mesh(
+    new THREE.TubeGeometry(rearHandleCurve, 14, 0.014, 8, false),
+    handleMat,
+  );
+  rearHandle.castShadow = true;
+  group.add(rearHandle);
+
+  const rearHandleGrip = new THREE.Object3D();
+  rearHandleGrip.position.set(
+    KETTLE_LOCAL_METRICS.rearHandleGrip.x,
+    KETTLE_LOCAL_METRICS.rearHandleGrip.y,
+    KETTLE_LOCAL_METRICS.rearHandleGrip.z,
+  );
+  group.add(rearHandleGrip);
+
+  const bailHandleGrip = new THREE.Object3D();
+  bailHandleGrip.position.set(
+    KETTLE_LOCAL_METRICS.bailHandleGrip.x,
+    KETTLE_LOCAL_METRICS.bailHandleGrip.y,
+    KETTLE_LOCAL_METRICS.bailHandleGrip.z,
+  );
+  group.add(bailHandleGrip);
+
+  return { group, spoutTip, rearHandleGrip, bailHandleGrip };
+}
+
+/**
+ * Zero-allocation dynamic world-space parabolic tea stream mesh + splash droplets.
+ * Rebuilds pre-allocated tubular strip vertices in-place along the exact gravity curve
+ * from `spoutWorld` straight into `cupTeaWorld` every frame while pouring.
+ */
+export function buildDynamicTeaStream(initialTeaColor: string): DynamicTeaStreamRig {
+  const group = new THREE.Group();
+  group.visible = false;
+
+  const STEPS = 14;
+  const RADIAL = 8;
+  const ringCount = STEPS + 1;
+  const vertCount = ringCount * (RADIAL + 1);
+
+  const positions = new Float32Array(vertCount * 3);
+  const normals = new Float32Array(vertCount * 3);
+  const indices: number[] = [];
+
+  for (let i = 0; i < STEPS; i++) {
+    for (let j = 0; j < RADIAL; j++) {
+      const a = i * (RADIAL + 1) + j;
+      const b = (i + 1) * (RADIAL + 1) + j;
+      const c = (i + 1) * (RADIAL + 1) + (j + 1);
+      const d = i * (RADIAL + 1) + (j + 1);
+      // Outward CCW winding matching (sideA, sideB) cross-section frame along downward tangent
+      indices.push(a, d, b, b, d, c);
+    }
+  }
+
+  const streamGeo = new THREE.BufferGeometry();
+  const posAttr = new THREE.BufferAttribute(positions, 3);
+  posAttr.setUsage(THREE.DynamicDrawUsage);
+  const normAttr = new THREE.BufferAttribute(normals, 3);
+  normAttr.setUsage(THREE.DynamicDrawUsage);
+  streamGeo.setAttribute("position", posAttr);
+  streamGeo.setAttribute("normal", normAttr);
+  streamGeo.setIndex(indices);
+
+  const streamMat = new THREE.MeshStandardMaterial({
+    color: initialTeaColor,
+    emissive: 0xd97706,
+    emissiveIntensity: 0.72,
+    roughness: 0.1,
+    metalness: 0.08,
+    transparent: true,
+    opacity: 0.96,
+    side: THREE.DoubleSide,
+  });
+
+  const streamMesh = new THREE.Mesh(streamGeo, streamMat);
+  streamMesh.frustumCulled = false;
+  group.add(streamMesh);
+
+  // 6 tiny animated golden splash droplets hopping softly at the cup impact point
+  const dropGeo = new THREE.SphereGeometry(0.011, 6, 6);
+  const droplets: THREE.Mesh[] = [];
+  for (let i = 0; i < 6; i++) {
+    const drop = new THREE.Mesh(dropGeo, streamMat);
+    drop.visible = false;
+    group.add(drop);
+    droplets.push(drop);
+  }
+
+  // Pre-allocated scratch buffers so update() creates zero garbage
+  const curvePts: Vec3Like[] = Array.from({ length: ringCount }, () => ({ x: 0, y: 0, z: 0 }));
+  const tangent = new THREE.Vector3();
+  const sideA = new THREE.Vector3();
+  const sideB = new THREE.Vector3();
+  const refUp = new THREE.Vector3(0, 0, 1);
+
+  const update = (
+    spoutWorld: THREE.Vector3,
+    cupTeaWorld: THREE.Vector3,
+    strength: number,
+    time: number,
+  ) => {
+    if (strength <= 0.02) {
+      group.visible = false;
+      return;
+    }
+
+    group.visible = true;
+    streamMat.opacity = Math.min(0.98, 0.3 + strength * 0.7);
+    computeGravityStreamCurvePoints(spoutWorld, cupTeaWorld, STEPS, curvePts);
+
+    let vi = 0;
+    for (let i = 0; i <= STEPS; i++) {
+      const u = i / STEPS;
+      const cur = curvePts[i];
+      const prev = curvePts[Math.max(0, i - 1)];
+      const next = curvePts[Math.min(STEPS, i + 1)];
+
+      tangent.set(next.x - prev.x, next.y - prev.y, next.z - prev.z);
+      if (tangent.lengthSq() < 1e-8) tangent.set(0, -1, 0);
+      tangent.normalize();
+
+      sideA.crossVectors(tangent, refUp);
+      if (sideA.lengthSq() < 1e-6) sideA.set(1, 0, 0);
+      sideA.normalize();
+      sideB.crossVectors(tangent, sideA).normalize();
+
+      // Slight Bernoulli thinning as liquid accelerates downward + animated organic shimmer
+      const shimmer = 1 + Math.sin(time * 22 - u * 11) * 0.12;
+      const baseRadius = (0.016 - u * 0.0045) * (0.5 + 0.5 * strength) * shimmer;
+
+      for (let j = 0; j <= RADIAL; j++) {
+        const angle = (j / RADIAL) * Math.PI * 2;
+        const ca = Math.cos(angle);
+        const sa = Math.sin(angle);
+        const nx = sideA.x * ca + sideB.x * sa;
+        const ny = sideA.y * ca + sideB.y * sa;
+        const nz = sideA.z * ca + sideB.z * sa;
+
+        positions[vi * 3] = cur.x + nx * baseRadius;
+        positions[vi * 3 + 1] = cur.y + ny * baseRadius;
+        positions[vi * 3 + 2] = cur.z + nz * baseRadius;
+        normals[vi * 3] = nx;
+        normals[vi * 3 + 1] = ny;
+        normals[vi * 3 + 2] = nz;
+        vi++;
+      }
+    }
+
+    posAttr.needsUpdate = true;
+    normAttr.needsUpdate = true;
+
+    // Subtle splash droplets arcing right inside the cup rim
+    for (let i = 0; i < droplets.length; i++) {
+      const drop = droplets[i];
+      const show = strength > 0.25;
+      drop.visible = show;
+      if (!show) continue;
+      const phase = (time * 3.4 + i / droplets.length) % 1;
+      const angle = i * ((Math.PI * 2) / droplets.length) + time * 1.4;
+      const rad = 0.012 + phase * 0.036;
+      const hopY = Math.sin(phase * Math.PI) * 0.042;
+      drop.position.set(
+        cupTeaWorld.x + Math.cos(angle) * rad,
+        cupTeaWorld.y + 0.004 + hopY,
+        cupTeaWorld.z + Math.sin(angle) * rad,
+      );
+      drop.scale.setScalar((1 - phase * 0.6) * strength);
+    }
+  };
+
+  return { group, streamMat, update };
 }
 
 /**
@@ -380,8 +690,6 @@ function buildArticulatedArm({
  */
 export function buildChaiWala(
   textures: TapriTextureBundle,
-  brassMat: THREE.Material,
-  darkWoodMat: THREE.Material,
   initialTier: ChaiTier,
 ): ChaiWalaRig {
   const root = new THREE.Group();
@@ -516,31 +824,6 @@ export function buildChaiWala(
   leftArm.shoulder.position.set(-0.245, 0.5, 0.01);
   torsoGroup.add(leftArm.shoulder);
 
-  // Held Brass Kettle in Right Hand + Shimmering Parabolic Tea Pour Stream
-  const heldKettle = buildRealisticKettle(brassMat, darkWoodMat, 0.88);
-  heldKettle.position.set(-0.02, -0.38, 0.05);
-  heldKettle.visible = false;
-  rightArm.elbow.add(heldKettle);
-
-  const teaStreamMat = new THREE.MeshStandardMaterial({
-    color: initialTier.teaColor,
-    emissive: 0x92400e,
-    emissiveIntensity: 0.35,
-    roughness: 0.12,
-    metalness: 0.1,
-  });
-  const streamCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-0.25, 0.24, 0),
-    new THREE.Vector3(-0.34, 0.06, 0.02),
-    new THREE.Vector3(-0.38, -0.22, 0.04),
-    new THREE.Vector3(-0.39, -0.48, 0.05),
-  ]);
-  const teaStream = new THREE.Mesh(
-    new THREE.TubeGeometry(streamCurve, 14, 0.013, 8, false),
-    teaStreamMat,
-  );
-  heldKettle.add(teaStream);
-
   // Handing Cup in Left Hand
   const handingCup = buildRealisticCupRig(initialTier);
   handingCup.group.position.set(0.02, -0.32, 0.08);
@@ -554,11 +837,9 @@ export function buildChaiWala(
     torsoGroup,
     rightShoulder: rightArm.shoulder,
     rightElbow: rightArm.elbow,
+    rightHand: rightArm.hand,
     leftShoulder: leftArm.shoulder,
     leftElbow: leftArm.elbow,
-    heldKettle,
-    teaStream,
-    teaStreamMat,
     handingCup,
   };
 }

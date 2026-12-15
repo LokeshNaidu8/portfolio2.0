@@ -80,6 +80,11 @@ test("CONNECT_PLATFORMS contains all 8 requested platforms including Arratai", (
   ]) {
     assert.ok(names.includes(required), `Missing platform: ${required}`);
   }
+  const linkedinSocial = SITE.socials.find((s) => s.label === "LinkedIn");
+  assert.equal(linkedinSocial?.href, "https://www.linkedin.com/in/lokeshwaran-naidu");
+  const linkedinCard = CONNECT_PLATFORMS.find((p) => p.id === "linkedin");
+  assert.equal(linkedinCard?.href, "https://www.linkedin.com/in/lokeshwaran-naidu");
+  assert.equal(linkedinCard?.handle, "in/lokeshwaran-naidu");
 });
 
 test("CHAI_TIERS defines exact 4 INR tiers (20, 29, 49, 99)", () => {

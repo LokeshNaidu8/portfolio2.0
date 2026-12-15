@@ -176,23 +176,23 @@ export default function ChaiPage() {
       message: `₹${receipt.totalInr} (${cupLabel}) verified for ${receipt.supporterName}!`,
     });
 
-    // Phase 2: Chai Wala hands cup across the counter
+    // Phase 2: Chai Wala hands cup across the counter after kettle finishes pouring
     const t1 = window.setTimeout(() => {
       setPhase("handing");
       setSpeechBubble("Ooh, smell that adrak & elaichi — passing the hot cup over now!");
-    }, 1850);
+    }, 3800);
 
     // Phase 3: Lokesh catches it, cheers & confetti bursts!
     const t2 = window.setTimeout(() => {
       setPhase("celebrating");
       const noteSuffix = receipt.note ? ` ("${receipt.note}")` : "";
       setSpeechBubble(`${receipt.supporterName}: ${receipt.tier.thankYouLine}${noteSuffix}`);
-    }, 3300);
+    }, 5300);
 
     // Phase 4: Calmly settle back to idle after celebration
     const t3 = window.setTimeout(() => {
       setPhase("idle");
-    }, 9500);
+    }, 11500);
 
     timersRef.current = [t1, t2, t3];
   };
