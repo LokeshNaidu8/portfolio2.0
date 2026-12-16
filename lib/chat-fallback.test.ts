@@ -10,9 +10,12 @@ test("system prompt embeds strict anti-hallucination rules and Lokesh profile", 
   assert.match(prompt, /SearchIQ/);
 });
 
-test("resume query returns resume card flag and real contact info", () => {
+test("resume query returns resume card flag, SearchIQ status, and real contact info", () => {
   const res = generateGroundedReply("Drop the resume!");
   assert.equal(res.includeResumeCard, true);
+  assert.match(res.text, /SearchIQ/);
+  assert.match(res.text, /Software Developer/);
+  assert.equal(/open to|looking for/i.test(res.text), false);
   assert.match(res.text, new RegExp(LOKESH_PROFILE.identity.email));
 });
 

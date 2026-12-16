@@ -69,7 +69,7 @@ export function ContactForm() {
 
       <div>
         <label htmlFor="message" className="eyebrow">
-          Role or project details
+          Project or message details
         </label>
         <textarea
           id="message"
@@ -80,7 +80,7 @@ export function ContactForm() {
             setMessage(e.target.value);
             if (submitted) setSubmitted(false);
           }}
-          placeholder="Share the role, team, or backend architecture challenge you'd like to discuss."
+          placeholder="Share the project, collaboration, or backend architecture challenge you'd like to discuss."
         />
       </div>
 

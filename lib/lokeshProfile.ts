@@ -8,10 +8,10 @@ export const LOKESH_PROFILE = {
   identity: {
     name: "Lokesh Naidu",
     nickname: "Loki / Lew",
-    headline: "Senior Python Developer, Software Architect & Web/Game Developer",
+    headline: "Software Developer at SearchIQ · Python, Backend & 3D Web Developer",
     location: "Mumbai, India",
     yearsOfExperience: 5,
-    availability: "Actively looking for a Senior Backend Developer or Software Architect role.",
+    availability: "Currently working at SearchIQ as a Software Developer (Andheri, Mumbai).",
     resumeUrl: "/assets/aistudio/LokeshwaranResume_81d10868.pdf",
     email: "lokeshwaran8799@gmail.com",
     phone: "+91 9619330780",

@@ -20,8 +20,8 @@ export const SITE = {
   telegramHref: "https://t.me/Lokesh_warren",
   resumeUrl: "/assets/aistudio/LokeshwaranResume_81d10868.pdf",
   resumeDownloadName: "Lokesh_Naidu_Resume.pdf",
-  available: true,
-  availabilityLabel: "Open to backend & architect roles",
+  available: false,
+  availabilityLabel: "Currently at SearchIQ · Software Developer",
   intro:
     "Senior Python Developer & Software Architect with 5 years of shipping real-time data pipelines, battle-tested Django APIs, and playful interactive interfaces — fueled by cutting Masala Chai.",
   wittyHooks: [
@@ -259,7 +259,7 @@ export const CONNECT_PLATFORMS: SocialPlatform[] = [
     name: "LinkedIn",
     handle: "in/lokeshwaran-naidu",
     href: "https://www.linkedin.com/in/lokeshwaran-naidu",
-    tagline: "Recruiters, architects & polite corporate banter.",
+    tagline: "Engineers, architects & polite tech banter.",
     gradient: "from-[#0A66C2] to-[#3B82F6]",
     span: "md:col-span-2",
   },

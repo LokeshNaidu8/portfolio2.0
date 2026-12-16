@@ -21,6 +21,8 @@ test("renderPlainPortfolioHtml outputs strictly bare semantic HTML with zero CSS
 test("renderPlainPortfolioHtml includes verified portfolio details from lib/site.ts", () => {
   const home = renderPlainPortfolioHtml("/");
   assert.ok(home.includes("SearchIQ"));
+  assert.ok(home.includes("Currently at SearchIQ · Software Developer"));
+  assert.equal(/open to backend/i.test(home), false);
   assert.ok(home.includes("NotionCraft"));
   assert.ok(home.includes("Masala Chai"));
   assert.ok(home.includes("lokeshwaran8799@gmail.com"));

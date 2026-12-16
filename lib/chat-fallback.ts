@@ -31,7 +31,7 @@ export function generateGroundedReply(rawInput: string): FallbackResponse {
   // Resume / CV request
   if (/(resume|cv|pdf|download|hire|hiring|job|role|open to work|available)/.test(q)) {
     return {
-      text: `Coming right up! ${identity.name} is ${identity.availability} Grab his latest Resume PDF right below, or reach him at ${identity.email} / ${identity.phone}.`,
+      text: `Coming right up! ${identity.name} is ${identity.availability.charAt(0).toLowerCase()}${identity.availability.slice(1)} Grab his latest Resume PDF right below, or reach him at ${identity.email} / ${identity.phone}.`,
       includeResumeCard: true,
     };
   }

@@ -19,6 +19,9 @@ test("SITE uses Lokesh Naidu branding and preserves real contact/resume details"
   assert.equal(SITE.email, "lokeshwaran8799@gmail.com");
   assert.equal(SITE.phone, "+91 9619330780");
   assert.equal(SITE.resumeUrl, "/assets/aistudio/LokeshwaranResume_81d10868.pdf");
+  assert.match(SITE.availabilityLabel, /Currently at SearchIQ/i);
+  assert.match(SITE.availabilityLabel, /Software Developer/i);
+  assert.equal(/open to/i.test(SITE.availabilityLabel), false);
   assert.ok(SITE.wittyHooks.length >= 4);
   for (const hook of SITE.wittyHooks) {
     assert.ok(hook.length <= 42, `Hero wittyHook too long (${hook.length} chars): ${hook}`);

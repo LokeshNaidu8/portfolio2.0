@@ -29,7 +29,7 @@ import { CodeResumeModal } from "./code-resume-modal";
 const PRIMARY_IDE_LINES = [
   { num: "01", text: "@dataclass(frozen=True)", color: "#38BDF8" },
   { num: "02", text: "class LokeshNaidu:", color: "#FBBF24" },
-  { num: "03", text: '    role = "Senior Python Architect"', color: "#34D399" },
+  { num: "03", text: '    role = "Software Developer @ SearchIQ"', color: "#34D399" },
   { num: "04", text: "    exp_years = 5  # Mumbai, IN", color: "#94A3B8" },
   { num: "05", text: "", color: "#E2E8F0" },
   { num: "06", text: "    # SearchIQ (2023 - Present)", color: "#64748B" },

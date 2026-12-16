@@ -76,7 +76,7 @@ function buildPythonResumeLines(): CodeLine[] {
     { text: "    role: ", tone: "prop" },
     { text: "str ", tone: "type" },
     { text: "= ", tone: "plain" },
-    { text: `"${SITE.role}"`, tone: "string" },
+    { text: `"Software Developer at SearchIQ"`, tone: "string" },
   );
   push(
     { text: "    experience_years: ", tone: "prop" },

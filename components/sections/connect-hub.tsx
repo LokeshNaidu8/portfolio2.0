@@ -125,9 +125,9 @@ export function ConnectHub() {
           className="mt-4 max-w-[18ch]"
         />
         <p className="mt-4 max-w-[58ch] text-base leading-relaxed text-muted">
-          Whether you&apos;re hiring a Senior Python / Backend Architect, debating AWS Kinesis/SQS
-          partition keys, or saying hi on Arratai — pick your favorite platform below. Replies usually land
-          within one business day from Mumbai.
+          Currently working at SearchIQ as a Software Developer in Mumbai. Whether you want to
+          talk Python &amp; Django architecture, debate AWS Kinesis/SQS partition keys, or say hi
+          on Arratai — pick your favorite platform below.
         </p>
 
         {/* Direct Quick-Copy Contact Strip */}
@@ -227,8 +227,8 @@ export function ConnectHub() {
               Prefer classic email? Send a quick brief.
             </h2>
             <p className="mt-3 text-sm leading-relaxed text-muted">
-              Ideal for senior backend / software architect roles, freelance system design sprints,
-              or collaborative creative tech builds.
+              Ideal for engineering collaborations, backend architecture chats,
+              or creative tech builds.
             </p>
             <dl className="mt-8 space-y-4 border-t border-line pt-6 text-sm">
               <div>

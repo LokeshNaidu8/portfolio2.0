@@ -120,8 +120,8 @@ export default function HomePage() {
                 <KineticHeadline
                   as="h2"
                   scrollTriggered
-                  words={["Need", "a", "Senior", "Python", "Developer", "who", "reads", "every", "diff?"]}
-                  highlightIndices={[2, 3]}
+                  words={["Software", "Developer", "at", "SearchIQ", "who", "reads", "every", "diff."]}
+                  highlightIndices={[0, 1, 3]}
                   className="mt-2"
                 />
                 <p className="mt-3 max-w-[54ch] text-base text-muted">{SITE.currently}</p>
