@@ -5,33 +5,10 @@
 
 export interface ClientEnvironmentSignals {
   webdriver?: boolean;
-  outerWidth?: number;
-  outerHeight?: number;
-  userAgent?: string;
 }
 
-const HEADLESS_UA_PATTERN =
-  /HeadlessChrome|Playwright|Puppeteer|Selenium|PhantomJS|ClaudeBot|Claude-Web|Anthropic-AI|GPTBot|PerplexityBot/i;
-
 export function detectAutomatedClient(signals: ClientEnvironmentSignals): boolean {
-  if (signals.webdriver === true) {
-    return true;
-  }
-
-  if (
-    typeof signals.outerWidth === "number" &&
-    typeof signals.outerHeight === "number" &&
-    signals.outerWidth === 0 &&
-    signals.outerHeight === 0
-  ) {
-    return true;
-  }
-
-  if (signals.userAgent && HEADLESS_UA_PATTERN.test(signals.userAgent)) {
-    return true;
-  }
-
-  return false;
+  return signals.webdriver === true;
 }
 
 export interface ShortcutKeyEventLike {

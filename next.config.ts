@@ -6,12 +6,12 @@ const IS_PRODUCTION =
 
 const SHARED_CSP_DIRECTIVES = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: https://checkout.razorpay.com https://cdn.jsdelivr.net",
-  "style-src 'self' 'unsafe-inline'",
+  "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: https://checkout.razorpay.com https://*.razorpay.com https://cdn.jsdelivr.net https://apis.google.com",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "img-src 'self' data: blob: https:",
-  "font-src 'self' data: https:",
-  "connect-src 'self' ws: wss: data: blob: https://api.razorpay.com https://lumberjack.razorpay.com https://huggingface.co https://*.huggingface.co https://*.hf.co https://cdn-lfs.huggingface.co https://cdn.jsdelivr.net",
-  "frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com",
+  "font-src 'self' data: https://fonts.gstatic.com",
+  "connect-src 'self' ws: wss: data: blob: https://api.razorpay.com https://lumberjack.razorpay.com https://*.razorpay.com https://generativelanguage.googleapis.com https://firestore.googleapis.com https://*.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://huggingface.co https://*.huggingface.co https://*.hf.co https://cdn-lfs.huggingface.co https://cdn.jsdelivr.net",
+  "frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com https://*.razorpay.com https://*.firebaseapp.com https://accounts.google.com",
   "worker-src 'self' blob:",
   "object-src 'none'",
   "base-uri 'self'",
@@ -26,7 +26,7 @@ const CONTENT_SECURITY_POLICY_DEV = [
 const CONTENT_SECURITY_POLICY_PROD = [
   ...SHARED_CSP_DIRECTIVES.map((dir) =>
     dir.startsWith("connect-src")
-      ? "connect-src 'self' data: blob: https://api.razorpay.com https://lumberjack.razorpay.com https://huggingface.co https://*.huggingface.co https://*.hf.co https://cdn-lfs.huggingface.co https://cdn.jsdelivr.net"
+      ? "connect-src 'self' data: blob: https://api.razorpay.com https://lumberjack.razorpay.com https://*.razorpay.com https://generativelanguage.googleapis.com https://firestore.googleapis.com https://*.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://huggingface.co https://*.huggingface.co https://*.hf.co https://cdn-lfs.huggingface.co https://cdn.jsdelivr.net"
       : dir,
   ),
   "frame-ancestors 'none'",
@@ -39,15 +39,6 @@ const nextConfig: NextConfig = {
   productionBrowserSourceMaps: false,
   devIndicators: false,
   transpilePackages: ["three"],
-  ...(IS_PRODUCTION
-    ? {
-        compiler: {
-          removeConsole: {
-            exclude: ["error"],
-          },
-        },
-      }
-    : {}),
   // Allow Next.js 16.5 dev asset & HMR requests from hosted preview/iframe domains
   allowedDevOrigins: [
     "**.run.app",
@@ -66,8 +57,7 @@ const nextConfig: NextConfig = {
       "onnxruntime-node": { browser: "./lib/empty-module.js" },
     },
   },
-  // Webpack hardening for production builds (`next build --webpack`)
-  webpack: (config, { dev, isServer }) => {
+  webpack: (config, { isServer }) => {
     if (!isServer) {
       config.resolve = config.resolve || {};
       config.resolve.alias = {
@@ -76,37 +66,10 @@ const nextConfig: NextConfig = {
         "onnxruntime-node": path.resolve(process.cwd(), "lib/empty-module.js"),
       };
     }
-
-    if (!dev && !isServer && config.module?.rules) {
-      for (const rule of config.module.rules) {
-        if (!rule || typeof rule !== "object" || !Array.isArray(rule.oneOf)) continue;
-        for (const oneOfRule of rule.oneOf) {
-          const uses = Array.isArray(oneOfRule.use) ? oneOfRule.use : [];
-          for (const useEntry of uses) {
-            if (
-              useEntry &&
-              typeof useEntry === "object" &&
-              typeof useEntry.loader === "string" &&
-              useEntry.loader.includes("css-loader") &&
-              useEntry.options &&
-              typeof useEntry.options === "object" &&
-              "modules" in useEntry.options &&
-              useEntry.options.modules
-            ) {
-              useEntry.options.modules = {
-                ...(typeof useEntry.options.modules === "object" ? useEntry.options.modules : {}),
-                localIdentName: "_[hash:base64:6]",
-              };
-            }
-          }
-        }
-      }
-    }
     return config;
   },
   experimental: {
     optimizePackageImports: ["lucide-react", "@heroui/react", "framer-motion", "gsap", "three"],
-    inlineCss: true,
   },
   async headers() {
     if (!IS_PRODUCTION) {

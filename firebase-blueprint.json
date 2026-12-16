@@ -1,0 +1,119 @@
+{
+  "entities": {
+    "ChaiSupporter": {
+      "title": "ChaiSupporter",
+      "description": "Verified Razorpay chai supporter entry displayed on the Community Wall with a 3-month (90-day) retention lifecycle.",
+      "type": "object",
+      "properties": {
+        "supporterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Public display name entered at checkout (defaults to Secret Admirer)."
+        },
+        "tierId": {
+          "type": "string",
+          "enum": ["chai", "masala-chai", "ooty-chai", "glenburn-chai"],
+          "description": "Canonical chai tier identifier."
+        },
+        "tierName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Canonical tier display name matching tierId."
+        },
+        "quantity": {
+          "type": "integer",
+          "description": "Whole number of cups ordered (1 to 10)."
+        },
+        "totalInr": {
+          "type": "integer",
+          "description": "Authoritative total INR paid (tier price * quantity)."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Optional supporter note shown on the Community Wall."
+        },
+        "paymentId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 64,
+          "pattern": "^pay_[a-zA-Z0-9_\\-]+$",
+          "description": "Verified Razorpay payment ID (non-demo)."
+        },
+        "orderId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 64,
+          "pattern": "^order_[a-zA-Z0-9_\\-]+$",
+          "description": "Verified Razorpay order ID (non-demo)."
+        },
+        "accentColor": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9A-Fa-f]{6}$",
+          "description": "Hex accent color matching the selected chai tier."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public"],
+          "description": "Public visibility marker for Community Wall entries."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp recorded on document creation."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Expiration timestamp (~90 days / 3 months after creation) used for querying, pruning, and Firestore TTL."
+        }
+      },
+      "required": [
+        "supporterName",
+        "tierId",
+        "tierName",
+        "quantity",
+        "totalInr",
+        "note",
+        "paymentId",
+        "orderId",
+        "accentColor",
+        "visibility",
+        "createdAt",
+        "expiresAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Optional admin lookup record keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Admin email address."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"],
+          "description": "Fixed admin role."
+        }
+      },
+      "required": ["email", "role"]
+    }
+  },
+  "firestore": {
+    "/chai_supporters/{supporterId}": {
+      "schema": { "$ref": "#/entities/ChaiSupporter" },
+      "description": "Verified chai supporter entries visible for 3 months (90 days) before automatic pruning."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Owner/admin privilege lookup documents."
+    }
+  }
+}

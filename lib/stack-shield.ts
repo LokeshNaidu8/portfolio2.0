@@ -24,8 +24,6 @@ export const PRE_HYDRATION_SCRUB_KEYS = [
   "__lenis",
   "lenis",
   "barba",
-  "React",
-  "ReactDOM",
 ] as const;
 
 /**
@@ -59,7 +57,9 @@ const LENIS_HTML_CLASSES = [
 
 /**
  * Deletes and neuters known tech-stack telemetry globals on a host object (e.g., `window`).
- * Never touches `self.__next_f`, `self.__next_r`, `_gsap`, or React fibers.
+ * Strictly verifies `Object.getOwnPropertyDescriptor(obj, prop)?.configurable === true`
+ * (or object extensibility when absent) before mutating any property, and never touches
+ * `self.__next_f`, `self.__next_r`, `_gsap`, React, or ReactDOM.
  */
 export function scrubGlobalFingerprints(
   target: Record<string, unknown>,
@@ -70,7 +70,9 @@ export function scrubGlobalFingerprints(
   for (const key of keys) {
     try {
       const desc = Object.getOwnPropertyDescriptor(target, key);
-      if (desc && !desc.configurable) continue;
+      if (desc ? desc.configurable !== true : !Object.isExtensible(target)) {
+        continue;
+      }
 
       if (key in target) {
         delete target[key];
@@ -90,13 +92,13 @@ export function scrubGlobalFingerprints(
     }
   }
 
-  // Conceal `window.next.version` and hide `window.next` from enumeration while keeping
-  // the object reference intact for internal App Router hooks.
+  // Conceal `window.next.version` and hide `window.next` from enumeration only when configurable
   try {
+    const nextDesc = Object.getOwnPropertyDescriptor(target, "next");
     const nextObj = target.next;
     if (nextObj && typeof nextObj === "object") {
       const versionDesc = Object.getOwnPropertyDescriptor(nextObj, "version");
-      if (!versionDesc || versionDesc.configurable) {
+      if (versionDesc ? versionDesc.configurable === true : Object.isExtensible(nextObj)) {
         delete (nextObj as Record<string, unknown>).version;
         Object.defineProperty(nextObj, "version", {
           configurable: true,
@@ -107,8 +109,7 @@ export function scrubGlobalFingerprints(
         scrubbed.push("next.version");
       }
 
-      const nextDesc = Object.getOwnPropertyDescriptor(target, "next");
-      if (!nextDesc || nextDesc.configurable) {
+      if (nextDesc?.configurable === true && "value" in nextDesc) {
         Object.defineProperty(target, "next", {
           configurable: true,
           enumerable: false,

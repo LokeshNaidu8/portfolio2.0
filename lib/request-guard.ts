@@ -24,23 +24,19 @@ export const AI_AND_SCRAPER_USER_AGENTS = [
   "Meta-ExternalAgent",
   "Diffbot",
   "YouBot",
-  "curl",
-  "wget",
+  "curl/",
+  "wget/",
   "python-requests",
   "httpx",
   "aiohttp",
-  "axios",
-  "node-fetch",
-  "undici",
   "Go-http-client",
   "HeadlessChrome",
   "Playwright",
   "Puppeteer",
-  "Selenium",
-  "PhantomJS",
 ] as const;
 
-const SEARCH_ENGINE_CRAWLER_RE = /\b(Googlebot|Bingbot)\b/i;
+const ALLOWED_SEARCH_AND_SOCIAL_RE =
+  /\b(Googlebot|Bingbot|WhatsApp|LinkedInBot|Twitterbot|TelegramBot|facebookexternalhit)\b/i;
 
 function escapeRegexLiteral(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -75,41 +71,38 @@ function readHeader(headers: HeaderReader, name: string): string {
 
 export interface AgentDetectionResult {
   isAutomated: boolean;
-  reason: "known-agent-ua" | "missing-browser-headers" | "search-engine" | "browser";
+  reason: "known-agent-ua" | "search-or-social" | "browser";
 }
 
 /**
- * Determines whether an incoming page request originates from an AI agent,
- * scraper, CLI fetcher, or headless automation tool rather than a human browser.
+ * Determines whether an incoming page request originates from an explicitly matched
+ * AI agent, LLM crawler, CLI tool, or headless automation User-Agent.
+ * Never blocks requests based on missing Sec-Fetch-* or Accept-Language headers.
  */
 export function detectAutomatedAgentRequest(
   headers: HeaderReader,
 ): AgentDetectionResult {
   const userAgent = readHeader(headers, "user-agent");
 
-  if (userAgent && AI_AGENT_UA_REGEX.test(userAgent)) {
+  if (!userAgent) {
+    return { isAutomated: false, reason: "browser" };
+  }
+
+  // Catch explicit AI agent / scraper UAs (including Google-Extended) first
+  if (AI_AGENT_UA_REGEX.test(userAgent)) {
     return { isAutomated: true, reason: "known-agent-ua" };
   }
 
-  // Keep legitimate Search Engine SEO indexing intact (Google-Extended already caught above)
-  if (userAgent && SEARCH_ENGINE_CRAWLER_RE.test(userAgent)) {
-    return { isAutomated: false, reason: "search-engine" };
-  }
-
-  const secFetchDest = readHeader(headers, "sec-fetch-dest");
-  const secFetchMode = readHeader(headers, "sec-fetch-mode");
-  const acceptLanguage = readHeader(headers, "accept-language");
-
-  if (!secFetchDest && !secFetchMode && !acceptLanguage) {
-    return { isAutomated: true, reason: "missing-browser-headers" };
+  // Explicitly allow search engine crawlers and social link preview bots
+  if (ALLOWED_SEARCH_AND_SOCIAL_RE.test(userAgent)) {
+    return { isAutomated: false, reason: "search-or-social" };
   }
 
   return { isAutomated: false, reason: "browser" };
 }
 
 /**
- * Only page document routes should be rewritten to plain semantic HTML.
- * Internal Next.js routes, API endpoints, and static assets are bypassed.
+ * Only page document routes should be eligible for the agent plain-content rewrite.
  */
 export function isPageRouteForContentGate(pathname: string): boolean {
   if (!pathname || !pathname.startsWith("/")) return false;
@@ -131,6 +124,46 @@ export function isPageRouteForContentGate(pathname: string): boolean {
   }
 
   return true;
+}
+
+/**
+ * Immediately skips middleware rewriting for non-GET methods, Next.js App Router
+ * RSC/prefetch flight payloads, non-HTML Accept headers, or non-page paths.
+ */
+export function shouldSkipContentGateForRequest({
+  method,
+  pathname,
+  headers,
+}: {
+  method: string;
+  pathname: string;
+  headers: HeaderReader;
+}): boolean {
+  const upperMethod = method.toUpperCase();
+  if (
+    upperMethod === "POST" ||
+    upperMethod === "PUT" ||
+    upperMethod === "DELETE" ||
+    upperMethod === "OPTIONS" ||
+    upperMethod === "PATCH"
+  ) {
+    return true;
+  }
+
+  if (
+    readHeader(headers, "rsc") !== "" ||
+    readHeader(headers, "next-router-prefetch") !== "" ||
+    readHeader(headers, "next-router-state-tree") !== ""
+  ) {
+    return true;
+  }
+
+  const accept = readHeader(headers, "accept").toLowerCase();
+  if (!accept.includes("text/html")) {
+    return true;
+  }
+
+  return !isPageRouteForContentGate(pathname);
 }
 
 function normalizeHostToken(rawHost: string): string {

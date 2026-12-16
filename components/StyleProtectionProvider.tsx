@@ -1,20 +1,21 @@
 "use client";
 
 import {
+  Component,
   createContext,
   useContext,
   useEffect,
   useRef,
   useState,
+  type ErrorInfo,
   type ReactNode,
 } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Coffee } from "lucide-react";
 import {
-  DESIGN_SYSTEM_BASE_CSS,
   detectAutomatedClient,
   INSPECTION_TOAST_MESSAGE,
-  PROTECTED_RUNTIME_CSS,
+  PRODUCTION_SELECTION_CSS,
   shouldBlockInspectionShortcut,
 } from "@/lib/client-protection";
 import { isClientDevOrPreviewEnvironment } from "@/lib/envGuard";
@@ -37,7 +38,29 @@ export function useIsAutomatedClient(): boolean {
   return useContext(StyleProtectionContext).isAutomated;
 }
 
-export function StyleProtectionProvider({ children }: { children: ReactNode }) {
+class ClientGuardErrorBoundary extends Component<
+  { children: ReactNode },
+  { hasError: boolean }
+> {
+  constructor(props: { children: ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("[StyleProtectionProvider] Client guard error recovered:", error, info);
+  }
+
+  render() {
+    return this.props.children;
+  }
+}
+
+function StyleProtectionProviderInner({ children }: { children: ReactNode }) {
   const [state, setState] = useState<StyleProtectionContextValue>({
     isAutomated: false,
     ready: false,
@@ -46,108 +69,82 @@ export function StyleProtectionProvider({ children }: { children: ReactNode }) {
   const toastTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    // Bypass all style locks, shortcut blocking, and headless gating in dev or AI Studio preview
-    if (isClientDevOrPreviewEnvironment()) {
-      setState({ isAutomated: false, ready: true });
-
-      const styleEl = document.createElement("style");
-      styleEl.setAttribute("data-design-system", "dev");
-      styleEl.textContent = DESIGN_SYSTEM_BASE_CSS;
-      document.head.appendChild(styleEl);
-
-      return () => {
-        styleEl.remove();
-      };
-    }
-
-    const automated = detectAutomatedClient({
-      webdriver: typeof navigator !== "undefined" ? navigator.webdriver : false,
-      outerWidth: typeof window !== "undefined" ? window.outerWidth : undefined,
-      outerHeight: typeof window !== "undefined" ? window.outerHeight : undefined,
-      userAgent: typeof navigator !== "undefined" ? navigator.userAgent : "",
-    });
-
-    setState({ isAutomated: automated, ready: true });
-
-    if (automated) {
-      // Disable static document stylesheets in memory for headless/automated browsers in production
-      const disabledSheets: StyleSheet[] = [];
-      try {
-        for (const sheet of Array.from(document.styleSheets)) {
-          if (!sheet.disabled) {
-            sheet.disabled = true;
-            disabledSheets.push(sheet);
-          }
-        }
-        if ("adoptedStyleSheets" in document) {
-          document.adoptedStyleSheets = [];
-        }
-      } catch {
-        // Ignore cross-origin stylesheet security errors
-      }
-      return () => {
-        for (const sheet of disabledSheets) {
-          try {
-            sheet.disabled = false;
-          } catch {
-            // Ignore cleanup errors
-          }
-        }
-      };
-    }
-
-    // Production human browser: inject protected CSS in memory via adoptedStyleSheets
-    let injectedSheet: CSSStyleSheet | null = null;
     try {
-      if (typeof CSSStyleSheet !== "undefined" && "adoptedStyleSheets" in document) {
-        const sheet = new CSSStyleSheet();
-        sheet.replaceSync(PROTECTED_RUNTIME_CSS);
-        document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-        injectedSheet = sheet;
+      // Bypass all protection locks in dev or Google AI Studio preview
+      if (isClientDevOrPreviewEnvironment()) {
+        setState({ isAutomated: false, ready: true });
+        return;
       }
-    } catch {
-      const styleEl = document.createElement("style");
-      styleEl.setAttribute("data-runtime-styles", "true");
-      styleEl.textContent = PROTECTED_RUNTIME_CSS;
-      document.head.appendChild(styleEl);
-    }
 
-    const triggerToast = () => {
-      setToastVisible(true);
-      if (toastTimerRef.current !== null) {
-        window.clearTimeout(toastTimerRef.current);
+      const automated = detectAutomatedClient({
+        webdriver: typeof navigator !== "undefined" ? navigator.webdriver === true : false,
+      });
+
+      setState({ isAutomated: automated, ready: true });
+
+      if (automated) {
+        return;
       }
-      toastTimerRef.current = window.setTimeout(() => {
-        setToastVisible(false);
-        toastTimerRef.current = null;
-      }, 3200);
-    };
 
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!shouldBlockInspectionShortcut(event)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      triggerToast();
-    };
-
-    window.addEventListener("keydown", onKeyDown, { capture: true });
-
-    return () => {
-      window.removeEventListener("keydown", onKeyDown, { capture: true });
-      if (toastTimerRef.current !== null) {
-        window.clearTimeout(toastTimerRef.current);
-        toastTimerRef.current = null;
+      // Apply lightweight selective user-select protection via standard <style> tag (no adoptedStyleSheets)
+      let selectionStyleEl: HTMLStyleElement | null = null;
+      try {
+        selectionStyleEl = document.createElement("style");
+        selectionStyleEl.setAttribute("data-selection-guard", "true");
+        selectionStyleEl.textContent = PRODUCTION_SELECTION_CSS;
+        document.head?.appendChild(selectionStyleEl);
+      } catch (err) {
+        console.error("[StyleProtectionProvider] Selection style attach failed:", err);
       }
-      if (injectedSheet && "adoptedStyleSheets" in document) {
+
+      const triggerToast = () => {
         try {
-          document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
-            (s) => s !== injectedSheet,
-          );
-        } catch {
-          // Ignore teardown errors
+          setToastVisible(true);
+          if (toastTimerRef.current !== null) {
+            window.clearTimeout(toastTimerRef.current);
+          }
+          toastTimerRef.current = window.setTimeout(() => {
+            setToastVisible(false);
+            toastTimerRef.current = null;
+          }, 3200);
+        } catch (err) {
+          console.error("[StyleProtectionProvider] Toast timer error:", err);
         }
-      }
-    };
+      };
+
+      const onKeyDown = (event: KeyboardEvent) => {
+        try {
+          if (!shouldBlockInspectionShortcut(event)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          triggerToast();
+        } catch (err) {
+          console.error("[StyleProtectionProvider] Keydown handler error:", err);
+        }
+      };
+
+      window.addEventListener("keydown", onKeyDown, { capture: true });
+
+      return () => {
+        try {
+          window.removeEventListener("keydown", onKeyDown, { capture: true });
+        } catch (err) {
+          console.error("[StyleProtectionProvider] Keydown cleanup error:", err);
+        }
+        if (toastTimerRef.current !== null) {
+          window.clearTimeout(toastTimerRef.current);
+          toastTimerRef.current = null;
+        }
+        try {
+          selectionStyleEl?.remove();
+        } catch (err) {
+          console.error("[StyleProtectionProvider] Style cleanup error:", err);
+        }
+      };
+    } catch (err) {
+      console.error("[StyleProtectionProvider] Effect error:", err);
+      setState({ isAutomated: false, ready: true });
+    }
   }, []);
 
   return (
@@ -172,5 +169,13 @@ export function StyleProtectionProvider({ children }: { children: ReactNode }) {
         )}
       </AnimatePresence>
     </StyleProtectionContext.Provider>
+  );
+}
+
+export function StyleProtectionProvider({ children }: { children: ReactNode }) {
+  return (
+    <ClientGuardErrorBoundary>
+      <StyleProtectionProviderInner>{children}</StyleProtectionProviderInner>
+    </ClientGuardErrorBoundary>
   );
 }

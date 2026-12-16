@@ -5,39 +5,49 @@ import {
   detectAutomatedAgentRequest,
   isPageRouteForContentGate,
   isValidSameOriginRequest,
+  shouldSkipContentGateForRequest,
 } from "./request-guard";
 
 test("detectAutomatedAgentRequest flags every listed AI agent, CLI tool, and headless UA case-insensitively", () => {
   for (const agent of AI_AND_SCRAPER_USER_AGENTS) {
     const res = detectAutomatedAgentRequest({
       "user-agent": `Mozilla/5.0 (${agent.toLowerCase()}/1.0)`,
-      "sec-fetch-dest": "document",
-      "sec-fetch-mode": "navigate",
-      "accept-language": "en-US,en;q=0.9",
     });
     assert.equal(res.isAutomated, true, `Expected ${agent} to be detected`);
     assert.equal(res.reason, "known-agent-ua");
   }
 });
 
-test("detectAutomatedAgentRequest flags requests missing Sec-Fetch-* and Accept-Language headers", () => {
-  const res = detectAutomatedAgentRequest({
-    "user-agent": "CustomScraper/2.1",
+test("detectAutomatedAgentRequest NEVER blocks normal browsers even when Sec-Fetch-* or Accept-Language headers are absent", () => {
+  const privacyBrowser = detectAutomatedAgentRequest({
+    "user-agent":
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1",
   });
-  assert.equal(res.isAutomated, true);
-  assert.equal(res.reason, "missing-browser-headers");
+  assert.equal(privacyBrowser.isAutomated, false);
+  assert.equal(privacyBrowser.reason, "browser");
+
+  const emptyMetadata = detectAutomatedAgentRequest({
+    "user-agent": "CustomPrivacyExtension/1.0",
+  });
+  assert.equal(emptyMetadata.isAutomated, false);
+  assert.equal(emptyMetadata.reason, "browser");
 });
 
-test("detectAutomatedAgentRequest preserves Googlebot and Bingbot for SEO indexing", () => {
+test("detectAutomatedAgentRequest preserves search crawlers and social link preview bots", () => {
   for (const crawler of [
     "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
     "Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)",
+    "WhatsApp/2.23.20.0 A",
+    "LinkedInBot/1.0 (compatible; Mozilla/5.0; Apache-HttpClient +http://www.linkedin.com)",
+    "Twitterbot/1.0",
+    "TelegramBot (like TwitterBot)",
+    "facebookexternalhit/1.1",
   ]) {
     const res = detectAutomatedAgentRequest({
       "user-agent": crawler,
     });
     assert.equal(res.isAutomated, false);
-    assert.equal(res.reason, "search-engine");
+    assert.equal(res.reason, "search-or-social");
   }
 });
 
@@ -49,16 +59,55 @@ test("detectAutomatedAgentRequest still catches Google-Extended as an AI scraper
   assert.equal(res.reason, "known-agent-ua");
 });
 
-test("detectAutomatedAgentRequest allows normal human browsers with fetch metadata", () => {
-  const res = detectAutomatedAgentRequest({
-    "user-agent":
-      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/134.0.0.0 Safari/537.36",
-    "sec-fetch-dest": "document",
-    "sec-fetch-mode": "navigate",
-    "accept-language": "en-IN,en;q=0.9",
-  });
-  assert.equal(res.isAutomated, false);
-  assert.equal(res.reason, "browser");
+test("shouldSkipContentGateForRequest skips RSC payloads, non-HTML Accept headers, and non-GET methods", () => {
+  assert.equal(
+    shouldSkipContentGateForRequest({
+      method: "GET",
+      pathname: "/work",
+      headers: { rsc: "1", accept: "text/html" },
+    }),
+    true,
+  );
+  assert.equal(
+    shouldSkipContentGateForRequest({
+      method: "GET",
+      pathname: "/work",
+      headers: { "next-router-prefetch": "1", accept: "text/html" },
+    }),
+    true,
+  );
+  assert.equal(
+    shouldSkipContentGateForRequest({
+      method: "GET",
+      pathname: "/work",
+      headers: { "next-router-state-tree": "%5B%5D", accept: "text/html" },
+    }),
+    true,
+  );
+  assert.equal(
+    shouldSkipContentGateForRequest({
+      method: "GET",
+      pathname: "/work",
+      headers: { accept: "application/json" },
+    }),
+    true,
+  );
+  assert.equal(
+    shouldSkipContentGateForRequest({
+      method: "POST",
+      pathname: "/work",
+      headers: { accept: "text/html" },
+    }),
+    true,
+  );
+  assert.equal(
+    shouldSkipContentGateForRequest({
+      method: "GET",
+      pathname: "/work",
+      headers: { accept: "text/html,application/xhtml+xml" },
+    }),
+    false,
+  );
 });
 
 test("isPageRouteForContentGate targets app pages and bypasses static/api/next internals", () => {

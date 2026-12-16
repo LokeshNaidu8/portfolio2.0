@@ -59,11 +59,42 @@ test("SCRUBBED_WINDOW_GLOBALS excludes runtime-critical Next.js and GSAP interna
   const all = new Set<string>(SCRUBBED_WINDOW_GLOBALS);
 
   assert.equal(pre.has("next"), false);
+  assert.equal(pre.has("React"), false);
+  assert.equal(pre.has("ReactDOM"), false);
   assert.equal(post.has("next"), false);
   assert.equal(post.has("__NEXT_DATA__"), true);
   assert.equal(all.has("__next_f"), false);
   assert.equal(all.has("__next_r"), false);
   assert.equal(all.has("_gsap"), false);
+});
+
+test("scrubGlobalFingerprints skips non-configurable properties and non-configurable window.next without throwing", () => {
+  const lockedWindow: Record<string, unknown> = {
+    React: { version: "19" },
+  };
+  Object.defineProperty(lockedWindow, "gsap", {
+    configurable: false,
+    enumerable: true,
+    value: "locked-gsap",
+  });
+  const lockedNext: Record<string, unknown> = {};
+  Object.defineProperty(lockedNext, "version", {
+    configurable: false,
+    enumerable: true,
+    value: "16.5.1",
+  });
+  Object.defineProperty(lockedWindow, "next", {
+    configurable: false,
+    enumerable: true,
+    value: lockedNext,
+  });
+
+  const scrubbed = scrubGlobalFingerprints(lockedWindow);
+  assert.equal(scrubbed.includes("gsap"), false);
+  assert.equal(scrubbed.includes("next.version"), false);
+  assert.equal(lockedWindow.gsap, "locked-gsap");
+  assert.equal((lockedWindow.next as Record<string, unknown>).version, "16.5.1");
+  assert.deepEqual(lockedWindow.React, { version: "19" });
 });
 
 test("buildBootstrapShieldScript traps third-party globals without touching window.next pre-boot", () => {

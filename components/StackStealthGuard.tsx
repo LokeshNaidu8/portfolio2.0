@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { Component, useEffect, type ErrorInfo, type ReactNode } from "react";
 import { isClientDevOrPreviewEnvironment } from "@/lib/envGuard";
 import {
   scrubDocumentFingerprints,
@@ -10,69 +10,152 @@ import {
   stripLucideSignatures,
 } from "@/lib/stack-shield";
 
-/**
- * Production-only runtime stealth guard that scrubs third-party tech-stack globals
- * (`window.__THREE__`, `window.gsap`, `window.ScrollTrigger`, `window.Lenis`,
- * `window.gsapVersions`), masks `window.next.version`, and strips passive DOM signatures
- * (`lucide*` SVG classes, `lenis*` HTML classes/attrs, `data-projection-id`, framework
- * precedence hints) without interfering with Next.js hydration, GSAP tweens, Lenis scroll,
- * Three.js canvases, or `<meta property="og:*">` social preview tags.
- */
-export function StackStealthGuard() {
+class StackGuardErrorBoundary extends Component<
+  { children: ReactNode },
+  { hasError: boolean }
+> {
+  constructor(props: { children: ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("[StackStealthGuard] Guard error recovered:", error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return null;
+    }
+    return this.props.children;
+  }
+}
+
+function StackStealthGuardInner() {
   useEffect(() => {
-    if (isClientDevOrPreviewEnvironment()) {
-      return;
-    }
+    try {
+      if (isClientDevOrPreviewEnvironment()) {
+        return;
+      }
 
-    const sweepAll = () => {
-      scrubGlobalFingerprints(window as unknown as Record<string, unknown>);
-      scrubDocumentFingerprints(document);
-      scrubDomLibrarySignatures(document);
-    };
+      const sweepAll = () => {
+        try {
+          scrubGlobalFingerprints(window as unknown as Record<string, unknown>);
+        } catch (err) {
+          console.error("[StackStealthGuard] Global scrub error:", err);
+        }
 
-    sweepAll();
+        try {
+          scrubDocumentFingerprints(document);
+        } catch (err) {
+          console.error("[StackStealthGuard] Document scrub error:", err);
+        }
 
-    // Watch <head> for dynamically inserted precedence/meta tags
-    const headObserver = new MutationObserver(() => {
-      scrubDocumentFingerprints(document);
-    });
-    headObserver.observe(document.head, { childList: true });
+        try {
+          scrubDomLibrarySignatures(document);
+        } catch (err) {
+          console.error("[StackStealthGuard] DOM signature scrub error:", err);
+        }
+      };
 
-    // Watch <html> attributes so Lenis class mutations never linger
-    const htmlObserver = new MutationObserver(() => {
-      stripLenisHtmlSignatures(document.documentElement);
-    });
-    htmlObserver.observe(document.documentElement, { attributes: true });
+      sweepAll();
 
-    // Coalesce subtree SVG / attribute scrubs onto animation frames so typing & scrolling stay smooth
-    let rafId = 0;
-    const scheduleDomScrub = () => {
-      if (rafId) return;
-      rafId = window.requestAnimationFrame(() => {
-        rafId = 0;
-        stripLucideSignatures(document);
-        document.querySelectorAll("[data-projection-id]").forEach((el) => {
-          el.removeAttribute("data-projection-id");
+      let headObserver: MutationObserver | null = null;
+      let htmlObserver: MutationObserver | null = null;
+      let bodyObserver: MutationObserver | null = null;
+      let rafId = 0;
+
+      try {
+        headObserver = new MutationObserver(() => {
+          try {
+            scrubDocumentFingerprints(document);
+          } catch (err) {
+            console.error("[StackStealthGuard] Head observer error:", err);
+          }
         });
-      });
-    };
+        if (document.head) {
+          headObserver.observe(document.head, { childList: true });
+        }
+      } catch (err) {
+        console.error("[StackStealthGuard] Head observer setup error:", err);
+      }
 
-    const bodyObserver = new MutationObserver(scheduleDomScrub);
-    if (document.body) {
-      bodyObserver.observe(document.body, { childList: true, subtree: true });
+      try {
+        htmlObserver = new MutationObserver(() => {
+          try {
+            stripLenisHtmlSignatures(document.documentElement);
+          } catch (err) {
+            console.error("[StackStealthGuard] HTML observer error:", err);
+          }
+        });
+        if (document.documentElement) {
+          htmlObserver.observe(document.documentElement, { attributes: true });
+        }
+      } catch (err) {
+        console.error("[StackStealthGuard] HTML observer setup error:", err);
+      }
+
+      const scheduleDomScrub = () => {
+        try {
+          if (rafId) return;
+          rafId = window.requestAnimationFrame(() => {
+            rafId = 0;
+            try {
+              stripLucideSignatures(document);
+              document.querySelectorAll("[data-projection-id]").forEach((el) => {
+                el.removeAttribute("data-projection-id");
+              });
+            } catch (err) {
+              console.error("[StackStealthGuard] Scheduled DOM scrub error:", err);
+            }
+          });
+        } catch (err) {
+          console.error("[StackStealthGuard] RAF schedule error:", err);
+        }
+      };
+
+      try {
+        bodyObserver = new MutationObserver(scheduleDomScrub);
+        if (document.body) {
+          bodyObserver.observe(document.body, { childList: true, subtree: true });
+        }
+      } catch (err) {
+        console.error("[StackStealthGuard] Body observer setup error:", err);
+      }
+
+      const delayedSweepTimer = window.setTimeout(sweepAll, 900);
+
+      return () => {
+        try {
+          headObserver?.disconnect();
+          htmlObserver?.disconnect();
+          bodyObserver?.disconnect();
+          if (rafId) window.cancelAnimationFrame(rafId);
+          window.clearTimeout(delayedSweepTimer);
+        } catch (err) {
+          console.error("[StackStealthGuard] Cleanup error:", err);
+        }
+      };
+    } catch (err) {
+      console.error("[StackStealthGuard] Effect initialization error:", err);
     }
-
-    // Re-sweep after lazy 3D workstation / Chai Tapri chunks finish initializing
-    const delayedSweepTimer = window.setTimeout(sweepAll, 900);
-
-    return () => {
-      headObserver.disconnect();
-      htmlObserver.disconnect();
-      bodyObserver.disconnect();
-      if (rafId) window.cancelAnimationFrame(rafId);
-      window.clearTimeout(delayedSweepTimer);
-    };
   }, []);
 
   return null;
+}
+
+/**
+ * Production-only runtime stealth guard wrapped in an ErrorBoundary + isolated try/catch blocks
+ * so no runtime or non-configurable global error can ever disrupt page rendering.
+ */
+export function StackStealthGuard() {
+  return (
+    <StackGuardErrorBoundary>
+      <StackStealthGuardInner />
+    </StackGuardErrorBoundary>
+  );
 }

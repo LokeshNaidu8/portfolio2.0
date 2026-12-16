@@ -5,16 +5,18 @@
   "type": "module",
   "scripts": {
     "dev": "next dev",
-    "build": "next build --webpack",
-    "postbuild": "node scripts/strip-fingerprints.mjs",
+    "build": "next build",
     "start": "next start",
     "lint": "tsc --noEmit"
   },
   "dependencies": {
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
     "@gsap/react": "^2.1.2",
     "@heroui/react": "^2.8.0",
     "@huggingface/transformers": "^4.3.2",
     "@types/three": "^0.170.0",
+    "eslint": "^10.17.0",
+    "firebase": "^13.5.1",
     "framer-motion": "^11.18.2",
     "gsap": "^3.15.0",
     "lenis": "^1.1.20",

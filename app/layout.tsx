@@ -10,12 +10,7 @@ import { GeoBgCanvas } from "@/components/bg/geo-bg-canvas";
 import { ThemeOverlayDock } from "@/components/bg/theme-overlay-dock";
 import { CustomCursor } from "@/components/ui/custom-cursor";
 import { StackStealthGuard } from "@/components/StackStealthGuard";
-import { isProductionProtectionActive } from "@/lib/envGuard";
-import { buildBootstrapShieldScript } from "@/lib/stack-shield";
 import { SITE } from "@/lib/site";
-
-const IS_PRODUCTION = isProductionProtectionActive();
-const stackShieldBootstrap = IS_PRODUCTION ? buildBootstrapShieldScript() : "";
 
 const display = Bricolage_Grotesque({
   subsets: ["latin"],
@@ -103,7 +98,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           {/* Production-only fingerprint cleanup for third-party globals and DOM markers */}
           <StackStealthGuard />
         </Providers>
-        <script dangerouslySetInnerHTML={{ __html: noFlash + stackShieldBootstrap }} />
+        <script dangerouslySetInnerHTML={{ __html: noFlash }} />
       </body>
     </html>
   );

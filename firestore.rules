@@ -1,0 +1,125 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default-deny global catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (
+          request.auth.token.email == 'lokeshwaran8799@gmail.com' &&
+          request.auth.token.email_verified == true
+        )
+      );
+    }
+
+    // Strict validation blueprint synchronized with firebase-blueprint.json
+    function isValidChaiSupporter(data) {
+      return data.keys().hasAll([
+        'supporterName',
+        'tierId',
+        'tierName',
+        'quantity',
+        'totalInr',
+        'note',
+        'paymentId',
+        'orderId',
+        'accentColor',
+        'visibility',
+        'createdAt',
+        'expiresAt'
+      ])
+      && data.keys().hasOnly([
+        'supporterName',
+        'tierId',
+        'tierName',
+        'quantity',
+        'totalInr',
+        'note',
+        'paymentId',
+        'orderId',
+        'accentColor',
+        'visibility',
+        'createdAt',
+        'expiresAt'
+      ])
+      && data.supporterName is string
+      && data.supporterName.size() >= 1
+      && data.supporterName.size() <= 80
+      && data.tierId is string
+      && data.tierId in ['chai', 'masala-chai', 'ooty-chai', 'glenburn-chai']
+      && data.tierName is string
+      && data.tierName.size() >= 1
+      && data.tierName.size() <= 60
+      && data.quantity is int
+      && data.quantity >= 1
+      && data.quantity <= 10
+      && data.totalInr is int
+      && data.totalInr >= 20
+      && data.totalInr <= 990
+      && (
+        (data.tierId == 'chai' && data.tierName == 'Chai' && data.totalInr == 20 * data.quantity) ||
+        (data.tierId == 'masala-chai' && data.tierName == 'Masala Chai' && data.totalInr == 29 * data.quantity) ||
+        (data.tierId == 'ooty-chai' && data.tierName == 'Special Ooty Chai' && data.totalInr == 49 * data.quantity) ||
+        (data.tierId == 'glenburn-chai' && data.tierName == 'Glenburn Chai from Darjeeling' && data.totalInr == 99 * data.quantity)
+      )
+      && data.note is string
+      && data.note.size() <= 240
+      && data.paymentId is string
+      && data.paymentId.size() >= 8
+      && data.paymentId.size() <= 64
+      && data.paymentId.matches('^pay_[a-zA-Z0-9_\\-]+$')
+      && !data.paymentId.matches('^pay_demo_.*')
+      && data.orderId is string
+      && data.orderId.size() >= 8
+      && data.orderId.size() <= 64
+      && data.orderId.matches('^order_[a-zA-Z0-9_\\-]+$')
+      && !data.orderId.matches('^order_demo_.*')
+      && data.accentColor is string
+      && data.accentColor.size() == 7
+      && data.accentColor.matches('^#[0-9A-Fa-f]{6}$')
+      && data.visibility is string
+      && data.visibility == 'public'
+      && data.createdAt is timestamp
+      && data.createdAt == request.time
+      && data.expiresAt is timestamp
+      && data.expiresAt >= request.time + duration.value(89, 'd')
+      && data.expiresAt <= request.time + duration.value(93, 'd');
+    }
+
+    match /chai_supporters/{supporterId} {
+      allow get: if isValidId(supporterId) && (resource == null || existing().visibility == 'public' || isAdmin());
+      allow list: if isAdmin() || (request.query.limit <= 50 && existing().expiresAt > timestamp.date(2020, 1, 1));
+      allow create: if isValidId(supporterId)
+        && isValidChaiSupporter(incoming())
+        && supporterId == incoming().paymentId;
+      allow update: if false;
+      allow delete: if (isValidId(supporterId) && existing().expiresAt <= request.time) || isAdmin();
+    }
+
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+  }
+}

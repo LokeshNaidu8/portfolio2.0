@@ -1,13 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertCircle,
   CheckCircle2,
   Coffee,
-  Heart,
   PartyPopper,
   Receipt,
   RotateCcw,
@@ -17,8 +16,18 @@ import {
 import { KineticHeadline, PageMotion } from "@/components/ui/kinetic-text";
 import type { TapriPhase } from "@/components/three/chai-tapri-scene";
 import { ChaiCheckoutModal } from "@/components/chai/chai-checkout-modal";
+import { ChaiCommunityWall } from "@/components/chai/chai-community-wall";
 import { usePalette } from "@/components/theme/theme-context";
 import { useStyleProtection } from "@/components/StyleProtectionProvider";
+import {
+  computeTotalCupsServed,
+  type SupporterEntry,
+} from "@/lib/chai-supporters";
+import {
+  fetchActiveChaiSupporters,
+  pruneExpiredChaiSupporters,
+  saveVerifiedChaiSupporter,
+} from "@/lib/chai-supporters-firestore";
 import { triggerHaptic } from "@/lib/haptics";
 import { CHAI_TIERS, type ChaiTier } from "@/lib/site";
 import type { VerifiedChaiReceipt } from "@/lib/use-razorpay-checkout";
@@ -35,60 +44,11 @@ const ChaiTapriScene = dynamic(
   },
 );
 
-interface SupporterEntry {
-  id: string;
-  supporterName: string;
-  tierName: string;
-  quantity: number;
-  totalInr: number;
-  note: string;
-  paymentId: string;
-  timeLabel: string;
-  accentColor: string;
-  isNew?: boolean;
-}
-
 type ToastState = {
   tone: "success" | "info" | "error";
   message: string;
   canRetry?: boolean;
 } | null;
-
-const INITIAL_SUPPORTERS: SupporterEntry[] = [
-  {
-    id: "seed-1",
-    supporterName: "Rohan from Andheri",
-    tierName: "Masala Chai",
-    quantity: 2,
-    totalInr: 58,
-    note: "That AWS Kinesis/SQS throughput breakdown saved our sprint!",
-    paymentId: "pay_tapri_rohan01",
-    timeLabel: "Earlier today",
-    accentColor: "#EC4899",
-  },
-  {
-    id: "seed-2",
-    supporterName: "Meera K.",
-    tierName: "Glenburn Chai from Darjeeling",
-    quantity: 1,
-    totalInr: 99,
-    note: "Best interactive 3D portfolio I have clicked through all year.",
-    paymentId: "pay_tapri_meera02",
-    timeLabel: "Yesterday",
-    accentColor: "#6366F1",
-  },
-  {
-    id: "seed-3",
-    supporterName: "Secret Admirer",
-    tierName: "Special Ooty Chai",
-    quantity: 1,
-    totalInr: 49,
-    note: "Zero N+1 queries and extra elaichi — keep building!",
-    paymentId: "pay_tapri_anon03",
-    timeLabel: "2 days ago",
-    accentColor: "#10B981",
-  },
-];
 
 export default function ChaiPage() {
   const { isAutomated, ready } = useStyleProtection();
@@ -100,19 +60,22 @@ export default function ChaiPage() {
     "Hmm... Masala Chai ₹29 or royal Glenburn Darjeeling ₹99? Tap the 3D menu board or a card below!",
   );
   const [toast, setToast] = useState<ToastState>(null);
-  const [cupsServed, setCupsServed] = useState(4);
   const [latestReceipt, setLatestReceipt] = useState<VerifiedChaiReceipt | null>(null);
-  const [supporters, setSupporters] = useState<SupporterEntry[]>(INITIAL_SUPPORTERS);
+  const [supporters, setSupporters] = useState<SupporterEntry[]>([]);
+  const [wallLoading, setWallLoading] = useState(true);
+  const [wallError, setWallError] = useState<string | null>(null);
 
   const timersRef = useRef<number[]>([]);
   const toastTimerRef = useRef<number | null>(null);
+
+  const cupsServed = computeTotalCupsServed(supporters);
 
   const clearTimers = () => {
     timersRef.current.forEach((id) => window.clearTimeout(id));
     timersRef.current = [];
   };
 
-  const showToast = (nextToast: NonNullable<ToastState>, durationMs = 6000) => {
+  const showToast = useCallback((nextToast: NonNullable<ToastState>, durationMs = 6000) => {
     if (toastTimerRef.current) {
       window.clearTimeout(toastTimerRef.current);
     }
@@ -121,7 +84,27 @@ export default function ChaiPage() {
       setToast(null);
       toastTimerRef.current = null;
     }, durationMs);
-  };
+  }, []);
+
+  const loadSupporters = useCallback(async () => {
+    setWallLoading(true);
+    setWallError(null);
+    try {
+      const liveEntries = await fetchActiveChaiSupporters(30);
+      setSupporters(liveEntries);
+    } catch {
+      setWallError("Could not reach the live Chai Community Wall right now.");
+    } finally {
+      setWallLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadSupporters();
+    void pruneExpiredChaiSupporters({ maxBatch: 20 }).catch(() => {
+      /* background 3-month pruning silently retries next cycle */
+    });
+  }, [loadSupporters]);
 
   useEffect(() => {
     return () => {
@@ -147,29 +130,42 @@ export default function ChaiPage() {
     setCheckoutTier(null);
     setSelectedTier(receipt.tier);
     setLatestReceipt(receipt);
-    setCupsServed((c) => c + receipt.quantity);
 
     // Fire celebratory diagonal background overlay wave across the entire geometric canvas
     triggerOverlayWave({ x: Math.min(180, window.innerWidth * 0.14), y: 74 });
 
-    // Prepend verified supporter to the live Recent Chai Supporters wall
-    setSupporters((prev) => [
-      {
-        id: `${receipt.paymentId}-${Date.now()}`,
-        supporterName: receipt.supporterName,
-        tierName: receipt.tier.name,
-        quantity: receipt.quantity,
-        totalInr: receipt.totalInr,
-        note: receipt.note || receipt.tier.thankYouLine,
-        paymentId: receipt.paymentId,
-        timeLabel: "Just now",
-        accentColor: receipt.tier.accentColor,
-        isNew: true,
-      },
-      ...prev.map((item) => ({ ...item, isNew: false })),
-    ]);
+    const cupLabel =
+      receipt.quantity === 1 ? receipt.tier.name : `${receipt.quantity}× ${receipt.tier.name}`;
 
-    const cupLabel = receipt.quantity === 1 ? receipt.tier.name : `${receipt.quantity}× ${receipt.tier.name}`;
+    // Persist verified non-mock Razorpay payments to Firestore (3-month TTL retention)
+    if (!receipt.mockMode) {
+      void saveVerifiedChaiSupporter({
+        tierId: receipt.tier.id,
+        quantity: receipt.quantity,
+        supporterName: receipt.supporterName,
+        note: receipt.note,
+        paymentId: receipt.paymentId,
+        orderId: receipt.orderId,
+        accentColor: receipt.tier.accentColor,
+        mockMode: false,
+      })
+        .then((res) => {
+          if (res.saved) {
+            setSupporters((prev) => [
+              res.entry,
+              ...prev
+                .filter((item) => item.paymentId !== res.entry.paymentId)
+                .map((item) => ({ ...item, isNew: false })),
+            ]);
+          }
+        })
+        .catch(() => {
+          showToast({
+            tone: "info",
+            message: "Payment verified, though saving to the live wall is temporarily unavailable.",
+          });
+        });
+    }
 
     // Phase 1: Chai Wala lifts brass ketli & pours steaming chai
     setPhase("pouring");
@@ -178,7 +174,9 @@ export default function ChaiPage() {
     );
     showToast({
       tone: "success",
-      message: `₹${receipt.totalInr} (${cupLabel}) verified for ${receipt.supporterName}!`,
+      message: receipt.mockMode
+        ? `Preview Mode: ₹${receipt.totalInr} (${cupLabel}) poured! Connect live Razorpay keys to publish to the wall.`
+        : `₹${receipt.totalInr} (${cupLabel}) verified for ${receipt.supporterName}!`,
     });
 
     // Phase 2: Chai Wala hands cup across the counter after kettle finishes pouring
@@ -281,13 +279,13 @@ export default function ChaiPage() {
           <div className="flex flex-wrap items-center gap-3">
             <div className="rounded-2xl border border-line bg-surface/85 px-4 py-2 backdrop-blur-md">
               <span className="block font-mono text-[10px] uppercase tracking-[0.14em] text-muted">
-                Cups poured today
+                Cups poured (90d)
               </span>
               <span
                 data-testid="chai-cups-count"
                 className="font-display text-lg font-bold text-accent-text"
               >
-                {cupsServed} {cupsServed === 1 ? "Cup" : "Cups"}
+                {wallLoading ? "—" : `${cupsServed} ${cupsServed === 1 ? "Cup" : "Cups"}`}
               </span>
             </div>
             <button
@@ -509,72 +507,16 @@ export default function ChaiPage() {
         </div>
       </section>
 
-      {/* Live Recent Chai Supporters Wall */}
-      <section className="shell cv-auto pb-24 pt-4">
-        <div className="mb-6 flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <span className="eyebrow uppercase tracking-[0.18em]">Community Wall</span>
-            <h2 className="mt-1 font-display text-2xl font-bold text-ink sm:text-3xl">
-              Recent Chai Supporters
-            </h2>
-          </div>
-          <p className="flex items-center gap-1.5 font-mono text-[11px] text-muted">
-            <Heart className="h-3.5 w-3.5 text-accent-text" />
-            <span>Verified chai pours appear live here right after checkout.</span>
-          </p>
-        </div>
-
-        <div
-          data-testid="chai-supporters-wall"
-          className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
-        >
-          {supporters.map((entry) => (
-            <motion.article
-              key={entry.id}
-              layout
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              data-cursor="highlight"
-              className={`relative flex flex-col justify-between overflow-hidden rounded-3xl border bg-surface/85 p-5 backdrop-blur-md transition-colors ${
-                entry.isNew ? "border-accent ring-1 ring-accent/35" : "border-line/85"
-              }`}
-            >
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-xs font-bold text-white"
-                      style={{ backgroundColor: entry.accentColor }}
-                    >
-                      {entry.supporterName.slice(0, 1).toUpperCase()}
-                    </span>
-                    <div className="min-w-0">
-                      <p className="truncate font-display text-sm font-bold text-ink">
-                        {entry.supporterName}
-                      </p>
-                      <p className="font-mono text-[10px] text-muted">{entry.timeLabel}</p>
-                    </div>
-                  </div>
-                  <span className="shrink-0 rounded-full border border-line/80 bg-bg/75 px-2.5 py-1 font-mono text-[11px] font-bold text-accent-text">
-                    ₹{entry.totalInr}
-                  </span>
-                </div>
-
-                <p className="mt-3 text-sm leading-relaxed text-muted">
-                  &ldquo;{entry.note}&rdquo;
-                </p>
-              </div>
-
-              <div className="mt-4 flex items-center justify-between border-t border-line/60 pt-2.5 font-mono text-[10px] text-muted">
-                <span>
-                  {entry.quantity} × {entry.tierName}
-                </span>
-                <span className="truncate pl-2 opacity-75">{entry.paymentId}</span>
-              </div>
-            </motion.article>
-          ))}
-        </div>
-      </section>
+      {/* Live Firestore-Backed Chai Supporters Wall */}
+      <ChaiCommunityWall
+        supporters={supporters}
+        loading={wallLoading}
+        error={wallError}
+        selectedTier={selectedTier}
+        onOrderFirstChai={handleOpenTier}
+        onRefreshWall={loadSupporters}
+        onNotify={(tone, message) => showToast({ tone, message })}
+      />
 
       <ChaiCheckoutModal
         tier={checkoutTier}

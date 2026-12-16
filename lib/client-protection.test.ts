@@ -7,28 +7,10 @@ import {
   shouldBlockInspectionShortcut,
 } from "./client-protection";
 
-test("detectAutomatedClient identifies webdriver, zero-dimension viewports, and headless UAs", () => {
-  assert.equal(detectAutomatedClient({ webdriver: true, outerWidth: 1440, outerHeight: 900 }), true);
-  assert.equal(detectAutomatedClient({ webdriver: false, outerWidth: 0, outerHeight: 0 }), true);
-  assert.equal(
-    detectAutomatedClient({
-      webdriver: false,
-      outerWidth: 1280,
-      outerHeight: 800,
-      userAgent: "Mozilla/5.0 HeadlessChrome/134.0.0.0 Safari/537.36",
-    }),
-    true,
-  );
-  assert.equal(
-    detectAutomatedClient({
-      webdriver: false,
-      outerWidth: 1440,
-      outerHeight: 900,
-      userAgent:
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/134.0.0.0 Safari/537.36",
-    }),
-    false,
-  );
+test("detectAutomatedClient triggers strictly when navigator.webdriver === true and never on window dimensions", () => {
+  assert.equal(detectAutomatedClient({ webdriver: true }), true);
+  assert.equal(detectAutomatedClient({ webdriver: false }), false);
+  assert.equal(detectAutomatedClient({}), false);
 });
 
 test("shouldBlockInspectionShortcut blocks inspection combos while allowing normal shortcuts", () => {
