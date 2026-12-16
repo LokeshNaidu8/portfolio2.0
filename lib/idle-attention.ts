@@ -25,7 +25,8 @@ export type InnerTextPlayId =
   | "idot-roll-peek"
   | "letter-ripple-wave"
   | "random-letter-wink"
-  | "period-and-idot-duet";
+  | "period-and-idot-duet"
+  | "corner-idot-callout";
 
 export const IDLE_START_MS = 3000;
 export const CALM_PAUSE_MIN_MS = 1100;
@@ -104,10 +105,18 @@ export interface OffscreenEdgePlan {
   peekDy: number;
 }
 
+export type ZoomCorner = "top-left" | "bottom-left";
+
 export interface OverflowZoomTarget {
-  centerDx: number;
-  centerDy: number;
+  corner: ZoomCorner;
+  /** Translation delta (from originRect center) to park the giant zoomed pill in the corner */
+  cornerDx: number;
+  cornerDy: number;
+  /** Translation delta to slide the zoomed pill completely off-screen past the corner edge */
+  exitDx: number;
+  exitDy: number;
   overflowScale: number;
+  tiltDeg: number;
 }
 
 function clampUnit(v: number): number {
@@ -310,9 +319,12 @@ export function computeOffscreenEdgePlan({
 }
 
 /**
- * Computes viewport-overflow zoom geometry:
- * Glides toward screen center while scaling to 4.5x-6.5x (or larger on ultra-wide
- * screens if needed) so "Lokesh Naidu." expands cleanly past the viewport edges.
+ * Computes corner-anchored overflow-zoom geometry:
+ * Zooms the pill to ~3.8x-4.7x (desktop) or ~2.8x-3.4x (mobile) at full opacity
+ * and tucks it into the top-left or bottom-left corner so the front half ("Lokesh ")
+ * overflows off the viewport edge while the trailing letters ("aidu." / "Naidu.")
+ * and the bouncing dot of "i" stay unmistakably visible inside the corner,
+ * before sliding cleanly off-screen to disappear and reappear at navbar home.
  */
 export function computeOverflowZoomTarget({
   originRect,
@@ -333,14 +345,38 @@ export function computeOverflowZoomTarget({
   const originCenterX = originRect.left + pw / 2;
   const originCenterY = originRect.top + ph / 2;
 
-  const baseScale = 4.5 + clampUnit(rng()) * 2.0; // 4.5x - 6.5x
-  const minOverflowScale = Math.max(4.5, (vw * 1.15) / pw);
-  const overflowScale = Number(Math.min(7.5, Math.max(baseScale, Math.min(6.5, minOverflowScale))).toFixed(2));
+  const isCompact = vw < 640;
+  const overflowScale = Number(
+    (isCompact ? 2.8 + clampUnit(rng()) * 0.6 : 3.8 + clampUnit(rng()) * 0.9).toFixed(2),
+  );
+  const scaledW = pw * overflowScale;
+  const scaledH = ph * overflowScale;
+
+  // Choose top-left or bottom-left corner so "Lokesh " overflows past x=0 while "aidu." & "i"-dot stay visible
+  const corner: ZoomCorner = rng() < 0.5 ? "bottom-left" : "top-left";
+
+  // Keep roughly the trailing 44%-48% of the scaled pill visible inside the corner
+  const visibleRight = Math.min(vw * 0.68, scaledW * 0.46);
+  const targetCenterX = visibleRight - scaledW / 2;
+
+  const targetCenterY =
+    corner === "bottom-left"
+      ? vh + scaledH * 0.12 - scaledH / 2
+      : -scaledH * 0.08 + scaledH / 2;
+
+  // Slide completely past the left/corner edge to disappear cleanly without fading mid-zoom
+  const exitCenterX = -(scaledW / 2) - 72;
+  const exitCenterY = corner === "bottom-left" ? targetCenterY + 36 : targetCenterY - 32;
+  const tiltDeg = corner === "bottom-left" ? -4.5 : 4.5;
 
   return {
-    centerDx: Number((vw * 0.5 - originCenterX).toFixed(2)),
-    centerDy: Number((vh * 0.46 - originCenterY).toFixed(2)),
+    corner,
+    cornerDx: Number((targetCenterX - originCenterX).toFixed(2)),
+    cornerDy: Number((targetCenterY - originCenterY).toFixed(2)),
+    exitDx: Number((exitCenterX - originCenterX).toFixed(2)),
+    exitDy: Number((exitCenterY - originCenterY).toFixed(2)),
     overflowScale,
+    tiltDeg,
   };
 }
 

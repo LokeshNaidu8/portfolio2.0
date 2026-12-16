@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import gsap from "gsap";
 import { ArrowUpRight, Moon, Sun } from "lucide-react";
 import { Tooltip } from "@heroui/react";
@@ -38,7 +38,6 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
  */
 export function MorphingGlassNavbar() {
   const pathname = usePathname();
-  const router = useRouter();
   const { navigate } = useTransitionRouter();
   const { triggerOverlayWave, mode, toggleMode, mounted } = usePalette();
   const ringGradId = useId();
@@ -70,8 +69,9 @@ export function MorphingGlassNavbar() {
     roamClone,
     roamCloneRef,
     onBrandActivated,
+    interrupt,
   } = useIdleAttention({
-    enabled: pathname === "/" && !isOpen,
+    enabled: !isOpen,
     targetRef: brandRef,
     onTriggerWave: triggerOverlayWave,
   });
@@ -114,11 +114,12 @@ export function MorphingGlassNavbar() {
     return () => mq.removeEventListener("change", sync);
   }, []);
 
-  // Close menu & clear hover preview cleanly after route commit
+  // Close menu, clear hover preview, and reset idle timer cleanly after route commit
   useEffect(() => {
     setIsOpen(false);
     setHoveredHref(null);
-  }, [pathname]);
+    interrupt();
+  }, [interrupt, pathname]);
 
   // Passive scroll listener: updates SVG scroll ring via direct DOM ref + evaluates auto-open/tuck
   useEffect(() => {
@@ -254,92 +255,87 @@ export function MorphingGlassNavbar() {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
     e.preventDefault();
 
-    if (pathname === "/") {
-      onBrandActivated();
-      const target = brandRef.current ?? e.currentTarget;
-      const rect = target.getBoundingClientRect();
-      triggerOverlayWave({
-        x: rect.left + rect.width * 0.42,
-        y: rect.top + rect.height * 0.5,
-      });
-
-      // Tactile GSAP micro-pulse (0.96 -> 1.03 -> 1 over 0.3s) + subtle accent glow
-      // Drive CSS variable glow via a numeric proxy so GSAP never parses hsl(var(...)) strings
-      brandPulseRef.current?.kill();
-      const glow = { v: 0 };
-      const applyGlow = () => {
-        if (glow.v <= 0.01) {
-          target.style.boxShadow = "";
-          target.style.textShadow = "";
-          return;
-        }
-        const blur = (24 * glow.v).toFixed(1);
-        const textBlur = (14 * glow.v).toFixed(1);
-        target.style.boxShadow = `0 0 ${blur}px hsl(var(--accent) / ${(0.36 * glow.v).toFixed(3)}), 0 0 0 1px hsl(var(--accent) / ${(0.45 * glow.v).toFixed(3)})`;
-        target.style.textShadow = `0 0 ${textBlur}px hsl(var(--accent) / ${(0.42 * glow.v).toFixed(3)})`;
-      };
-
-      const tl = gsap.timeline({
-        onUpdate: applyGlow,
-        onComplete: () => {
-          glow.v = 0;
-          applyGlow();
-          gsap.set(target, { clearProps: "transform" });
-        },
-      });
-      tl.to(target, {
-        scale: 0.96,
-        duration: 0.08,
-        ease: "power2.out",
-      })
-        .to(
-          glow,
-          {
-            v: 1,
-            duration: 0.14,
-            ease: "power2.out",
-          },
-          0.04,
-        )
-        .to(
-          target,
-          {
-            scale: 1.03,
-            duration: 0.11,
-            ease: "power2.out",
-          },
-          0.08,
-        )
-        .to(
-          target,
-          {
-            scale: 1,
-            duration: 0.11,
-            ease: "power2.inOut",
-          },
-          0.19,
-        )
-        .to(
-          glow,
-          {
-            v: 0,
-            duration: 0.16,
-            ease: "power2.out",
-          },
-          0.18,
-        );
-      brandPulseRef.current = tl;
-      return;
-    }
-
     setIsOpen(false);
-    navigate("/");
+    onBrandActivated();
+    const target = brandRef.current ?? e.currentTarget;
+    const rect = target.getBoundingClientRect();
+    triggerOverlayWave({
+      x: rect.left + rect.width * 0.42,
+      y: rect.top + rect.height * 0.5,
+    });
+
+    // Tactile GSAP micro-pulse (0.96 -> 1.03 -> 1 over 0.3s) + subtle accent glow
+    // Drive CSS variable glow via a numeric proxy so GSAP never parses hsl(var(...)) strings
+    brandPulseRef.current?.kill();
+    const glow = { v: 0 };
+    const applyGlow = () => {
+      if (glow.v <= 0.01) {
+        target.style.boxShadow = "";
+        target.style.textShadow = "";
+        return;
+      }
+      const blur = (24 * glow.v).toFixed(1);
+      const textBlur = (14 * glow.v).toFixed(1);
+      target.style.boxShadow = `0 0 ${blur}px hsl(var(--accent) / ${(0.36 * glow.v).toFixed(3)}), 0 0 0 1px hsl(var(--accent) / ${(0.45 * glow.v).toFixed(3)})`;
+      target.style.textShadow = `0 0 ${textBlur}px hsl(var(--accent) / ${(0.42 * glow.v).toFixed(3)})`;
+    };
+
+    const tl = gsap.timeline({
+      onUpdate: applyGlow,
+      onComplete: () => {
+        glow.v = 0;
+        applyGlow();
+        gsap.set(target, { clearProps: "transform" });
+      },
+    });
+    tl.to(target, {
+      scale: 0.96,
+      duration: 0.08,
+      ease: "power2.out",
+    })
+      .to(
+        glow,
+        {
+          v: 1,
+          duration: 0.14,
+          ease: "power2.out",
+        },
+        0.04,
+      )
+      .to(
+        target,
+        {
+          scale: 1.03,
+          duration: 0.11,
+          ease: "power2.out",
+        },
+        0.08,
+      )
+      .to(
+        target,
+        {
+          scale: 1,
+          duration: 0.11,
+          ease: "power2.inOut",
+        },
+        0.19,
+      )
+      .to(
+        glow,
+        {
+          v: 0,
+          duration: 0.16,
+          ease: "power2.out",
+        },
+        0.18,
+      );
+    brandPulseRef.current = tl;
   };
 
   return (
     <header className="pointer-events-none fixed inset-x-0 top-0 z-50">
       <div className="shell flex items-start justify-between pt-3.5 sm:pt-5">
-        {/* Left Anchor: Clean single-line wordmark (Wave trigger on Home) + Theme Studio */}
+        {/* Left Anchor: Clean single-line wordmark (Wave trigger on all pages) + Theme Studio */}
         <div className="pointer-events-auto flex items-center gap-2">
           <a
             ref={brandRef}
@@ -349,12 +345,6 @@ export function MorphingGlassNavbar() {
             data-idle-move={idleMove}
             data-idle-inner={activeInnerPlay}
             data-idle-roaming={isRoaming ? "true" : "false"}
-            onMouseEnter={() => {
-              if (pathname !== "/") router.prefetch("/");
-            }}
-            onFocus={() => {
-              if (pathname !== "/") router.prefetch("/");
-            }}
             onClick={handleBrandClick}
             style={isRoaming ? { borderStyle: "dashed" } : undefined}
             className={`glass-nav group relative flex h-11 cursor-pointer items-center rounded-full font-display text-base font-bold tracking-tight text-ink whitespace-nowrap shrink-0 sm:h-12 sm:text-lg ${

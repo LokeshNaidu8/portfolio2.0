@@ -126,24 +126,37 @@ test("computeOffscreenEdgePlan exits off-viewport and re-enters from a strictly 
   }
 });
 
-test("computeOverflowZoomTarget scales to 4.5x-6.5x+ so pill expands past viewport boundaries", () => {
-  const desktop = computeOverflowZoomTarget({
-    originRect: { left: 24, top: 20, width: 168, height: 48 },
-    viewportWidth: 1440,
-    viewportHeight: 900,
-    rng: () => 0.5,
-  });
-  assert.ok(desktop.overflowScale >= 4.5 && desktop.overflowScale <= 7.5);
-  assert.ok(desktop.centerDx > 0 && desktop.centerDy > 0);
+test("computeOverflowZoomTarget anchors zoomed pill in corner overflowing front letters while keeping i-dot visible", () => {
+  for (const [vw, vh, pw, ph, rngVal] of [
+    [1440, 900, 168, 48, 0.25], // bottom-left desktop
+    [1440, 900, 168, 48, 0.75], // top-left desktop
+    [360, 740, 152, 44, 0.3], // bottom-left mobile
+  ]) {
+    const origin = { left: 20, top: 18, width: pw, height: ph };
+    const z = computeOverflowZoomTarget({
+      originRect: origin,
+      viewportWidth: vw,
+      viewportHeight: vh,
+      rng: () => rngVal,
+    });
+    const scaledW = pw * z.overflowScale;
+    const scaledH = ph * z.overflowScale;
+    const cx = origin.left + pw / 2 + z.cornerDx;
+    const cy = origin.top + ph / 2 + z.cornerDy;
+    const left = cx - scaledW / 2;
+    const right = cx + scaledW / 2;
+    const iScreenX = left + 0.72 * scaledW;
 
-  const mobile = computeOverflowZoomTarget({
-    originRect: { left: 16, top: 14, width: 152, height: 44 },
-    viewportWidth: 360,
-    viewportHeight: 740,
-    rng: () => 0.25,
-  });
-  assert.ok(mobile.overflowScale >= 4.5 && mobile.overflowScale <= 7.5);
-  assert.ok(152 * mobile.overflowScale > 360);
+    // Front half overflows past left edge, trailing few letters + "i" remain visible inside corner
+    assert.ok(left < -40, `Expected front letters to overflow left edge, got left=${left}`);
+    assert.ok(right > 120 && right < vw * 0.75, `Expected trailing letters peeking in corner, got right=${right}`);
+    assert.ok(iScreenX > 24 && iScreenX < right - 12, `Expected i-dot visible inside corner, got iScreenX=${iScreenX}`);
+    assert.ok(cy > 0 && cy < vh, `Expected corner Y near viewport edge, got cy=${cy}`);
+
+    // Exit slides the entire scaled pill completely off-screen
+    const exitRight = origin.left + pw / 2 + z.exitDx + scaledW / 2;
+    assert.ok(exitRight < 0, `Expected exit to clear viewport completely, got exitRight=${exitRight}`);
+  }
 });
 
 test("session discovery flag persists and tolerates throwing storage cleanly", () => {

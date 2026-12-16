@@ -285,7 +285,27 @@ export function useIdleAttention({
 
       const b = INNER_PILL_BOUNDS;
 
-      if (playId === "idot-bounce-hop" && iDot) {
+      if (playId === "corner-idot-callout" && iDot) {
+        // Attention-grabbing corner bounce: "I haven't gone anywhere!"
+        const iParent = iDot.parentElement;
+        tl.to(iDot, { y: b.iDotMinY, scale: 1.24, duration: 0.18, ease: "power2.out" })
+          .to(iDot, { y: 0.5, scaleX: 1.22, scaleY: 0.78, duration: 0.14, ease: "power2.in" })
+          .to(iDot, { y: b.iDotMinY - 0.5, x: -3.5, scaleX: 0.94, scaleY: 1.2, duration: 0.2, ease: "power2.out" })
+          .to(iDot, { y: 0.5, x: 0, scaleX: 1.2, scaleY: 0.8, duration: 0.15, ease: "power2.in" })
+          .to(iDot, { y: b.iDotMinY, x: 3.5, scale: 1.22, duration: 0.19, ease: "power2.out" })
+          .to(iDot, { y: 0.5, x: 0, scaleX: 1.18, scaleY: 0.82, duration: 0.14, ease: "power2.in" })
+          .to(iDot, { y: -3.5, scale: 1.1, duration: 0.14, ease: "sine.out" })
+          .to(iDot, { y: 0, scaleX: 1, scaleY: 1, duration: 0.18, ease: "back.out(2)" });
+        if (iParent) {
+          tl.to(iParent, { rotation: -5, duration: 0.18, ease: "sine.inOut" }, 0.14)
+            .to(iParent, { rotation: 5, duration: 0.22, ease: "sine.inOut" })
+            .to(iParent, { rotation: 0, duration: 0.24, ease: "sine.out" });
+        }
+        if (period) {
+          tl.to(period, { y: -3.5, scale: 1.15, duration: 0.16, ease: "sine.out" }, 0.34)
+            .to(period, { y: 0, scale: 1, duration: 0.2, ease: "bounce.out" });
+        }
+      } else if (playId === "idot-bounce-hop" && iDot) {
         // The dot of "i" hops playfully over "a" & "N", pauses briefly, then lands back on "i"
         const iParent = iDot.parentElement;
         tl.to(iDot, { y: b.iDotMinY, scale: 1.16, duration: 0.2, ease: "power2.out" })
@@ -910,7 +930,7 @@ export function useIdleAttention({
         return;
       }
 
-      // 4. VIEWPORT-OVERFLOW ZOOM-IN -> DISAPPEAR -> REAPPEAR AT NAVBAR HOME
+      // 4. CORNER OVERFLOW ZOOM -> BOUNCING "i" DOT CALLOUT -> SLIDE OFF-SCREEN -> REAPPEAR AT NAVBAR HOME
       if (move === "overflow-zoom") {
         ensureRoamCloneMounted((cloneEl, origin) => {
           const zoom = computeOverflowZoomTarget({
@@ -924,37 +944,56 @@ export function useIdleAttention({
             onComplete: () => completeBeat(false),
           });
 
-          // Smoothly glide toward center & zoom past viewport edges (4.5x-6.5x) until disappearing cleanly
+          // Zoom smoothly into the corner at FULL opacity (no fade-out!), overflowing front letters off-edge
           tl.to(cloneEl, {
-            x: zoom.centerDx,
-            y: zoom.centerDy,
+            x: zoom.cornerDx,
+            y: zoom.cornerDy,
             scale: zoom.overflowScale,
-            rotation: Math.random() < 0.5 ? -4 : 4,
+            rotation: zoom.tiltDeg,
+            opacity: 1,
             color: accent,
             borderColor: accent,
             boxShadow: `0 24px 64px -10px ${accent}52, 0 0 0 1.5px ${accent}78`,
-            duration: 1.1,
-            ease: "power2.in",
+            duration: 0.95,
+            ease: "power2.inOut",
             onUpdate: () => {
               roamOffsetRef.current = {
                 dx: Number(gsap.getProperty(cloneEl, "x")),
                 dy: Number(gsap.getProperty(cloneEl, "y")),
               };
             },
+            onComplete: () => {
+              playInnerTextChoreography(cloneEl, "corner-idot-callout");
+            },
           })
-            // Sweep opacity cleanly out as it fills/overflows the viewport
-            .to(
-              cloneEl,
-              {
-                opacity: 0,
-                duration: 0.32,
-                ease: "power2.in",
+            // Hold solidly at full opacity in the corner while the giant "i" dot bounces to grab attention
+            .to(cloneEl, {
+              rotation: zoom.tiltDeg * 0.6,
+              duration: 0.65,
+              ease: "sine.inOut",
+            })
+            .to(cloneEl, {
+              rotation: zoom.tiltDeg,
+              duration: 0.85,
+              ease: "sine.inOut",
+            })
+            // Disappear cleanly by slipping past the corner edge off-screen (never awkwardly fading mid-zoom)
+            .to(cloneEl, {
+              x: zoom.exitDx,
+              y: zoom.exitDy,
+              rotation: zoom.tiltDeg * 1.4,
+              duration: 0.55,
+              ease: "power2.in",
+              onUpdate: () => {
+                roamOffsetRef.current = {
+                  dx: Number(gsap.getProperty(cloneEl, "x")),
+                  dy: Number(gsap.getProperty(cloneEl, "y")),
+                };
               },
-              "-=0.32",
-            )
-            // Pause off-screen for 0.55s
-            .to(cloneEl, { duration: 0.55 })
-            // Reset silently to top-left navbar home & fade/pop smoothly back in
+            })
+            // Brief off-screen disappearance beat
+            .to(cloneEl, { duration: 0.45 })
+            // Reappear smoothly back at top-left navbar home
             .set(cloneEl, {
               x: 0,
               y: 0,
