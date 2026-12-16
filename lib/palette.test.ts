@@ -34,10 +34,10 @@ test("STUDIO_THEMES provides the 4 signature themes with Dark Obsidian as defaul
   );
   for (const theme of STUDIO_THEMES) {
     const vars = buildVars(theme.seed, theme.mode, theme.id);
-    assert.equal(vars["--bg"], theme.vars["--bg"]);
-    assert.ok(vars["--accent"]);
-    assert.ok(vars["--accent-2"]);
-    assert.ok(vars["--accent-3"]);
+    assert.equal(vars["--ui-bg"], theme.vars["--ui-bg"]);
+    assert.ok(vars["--ui-accent"]);
+    assert.ok(vars["--ui-accent-2"]);
+    assert.ok(vars["--ui-accent-3"]);
   }
 });
 
@@ -45,11 +45,11 @@ test("every preset builds valid light and dark CSS variables and gradient swatch
   for (const preset of PRESETS) {
     const light = buildVars(preset, "light");
     const dark = buildVars(preset, "dark");
-    assert.ok(light["--accent"]);
-    assert.ok(light["--accent-2"]);
-    assert.ok(light["--accent-3"]);
-    assert.ok(dark["--bg"]);
-    assert.ok(dark["--accent-text"]);
+    assert.ok(light["--ui-accent"]);
+    assert.ok(light["--ui-accent-2"]);
+    assert.ok(light["--ui-accent-3"]);
+    assert.ok(dark["--ui-bg"]);
+    assert.ok(dark["--ui-accent-text"]);
     assert.match(swatchGradient(preset), /^linear-gradient\(/);
   }
 });

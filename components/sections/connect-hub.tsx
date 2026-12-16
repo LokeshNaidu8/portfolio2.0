@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { motion } from "framer-motion";
+import { useEffect, useRef, useState } from "react";
+import gsap from "gsap";
 import {
   ArrowUpRight,
   Check,
@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { KineticHeadline } from "@/components/ui/kinetic-text";
 import { ContactForm } from "@/components/sections/contact-form";
+import { Icon } from "@/components/ui/icon";
 import { triggerHaptic } from "@/lib/haptics";
 import { CONNECT_PLATFORMS, SITE } from "@/lib/site";
 
@@ -31,9 +32,9 @@ function PlatformIcon({ id }: { id: string }) {
         </svg>
       );
     case "whatsapp":
-      return <MessageCircle className="h-5 w-5" />;
+      return <Icon icon={MessageCircle} className="h-5 w-5" />;
     case "telegram":
-      return <Send className="h-5 w-5" />;
+      return <Icon icon={Send} className="h-5 w-5" />;
     case "x":
       return (
         <svg viewBox="0 0 24 24" className="h-5 w-5" fill="currentColor" aria-hidden>
@@ -81,6 +82,27 @@ function PlatformIcon({ id }: { id: string }) {
 
 export function ConnectHub() {
   const [copiedField, setCopiedField] = useState<"email" | "phone" | null>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = gridRef.current;
+    if (!el) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+    const ctx = gsap.context(() => {
+      gsap.from("[data-connect-card]", {
+        opacity: 0,
+        y: 18,
+        scale: 0.96,
+        duration: 0.42,
+        stagger: 0.04,
+        ease: "power3.out",
+        clearProps: "transform",
+      });
+    }, el);
+
+    return () => ctx.revert();
+  }, []);
 
   const copyValue = async (field: "email" | "phone", value: string) => {
     try {
@@ -116,12 +138,12 @@ export function ConnectHub() {
             onClick={() => copyValue("email", SITE.email)}
             className="tactile-press inline-flex items-center gap-2 rounded-full border border-line bg-surface px-4 py-2.5 text-xs font-semibold text-ink transition-all hover:border-accent hover:text-accent-text"
           >
-            <Mail className="h-3.5 w-3.5 text-accent-text" />
-            <span>{SITE.email}</span>
+            <Icon icon={Mail} className="h-3.5 w-3.5 text-accent-text" />
+            <span data-copyable="true">{SITE.email}</span>
             {copiedField === "email" ? (
-              <Check className="h-3.5 w-3.5 text-emerald-500" />
+              <Icon icon={Check} className="h-3.5 w-3.5 text-emerald-500" />
             ) : (
-              <Copy className="h-3.5 w-3.5 text-muted" />
+              <Icon icon={Copy} className="h-3.5 w-3.5 text-muted" />
             )}
           </button>
 
@@ -131,41 +153,33 @@ export function ConnectHub() {
             onClick={() => copyValue("phone", SITE.phone)}
             className="tactile-press inline-flex items-center gap-2 rounded-full border border-line bg-surface px-4 py-2.5 text-xs font-semibold text-ink transition-all hover:border-accent hover:text-accent-text"
           >
-            <Phone className="h-3.5 w-3.5 text-accent-text" />
-            <span>{SITE.phone}</span>
+            <Icon icon={Phone} className="h-3.5 w-3.5 text-accent-text" />
+            <span data-copyable="true">{SITE.phone}</span>
             {copiedField === "phone" ? (
-              <Check className="h-3.5 w-3.5 text-emerald-500" />
+              <Icon icon={Check} className="h-3.5 w-3.5 text-emerald-500" />
             ) : (
-              <Copy className="h-3.5 w-3.5 text-muted" />
+              <Icon icon={Copy} className="h-3.5 w-3.5 text-muted" />
             )}
           </button>
         </div>
 
         {/* Vibrant 8-Platform Animated Bento Grid */}
         <div
+          ref={gridRef}
           data-testid="connect-bento-grid"
           className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-4"
         >
-          {CONNECT_PLATFORMS.map((platform, idx) => (
-            <motion.a
+          {CONNECT_PLATFORMS.map((platform) => (
+            <a
               key={platform.id}
+              data-connect-card
               href={platform.href}
               target="_blank"
               rel="noreferrer"
-              initial={{ opacity: 0, y: 18, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              whileHover={{ y: -6, scale: 1.015 }}
-              whileTap={{ scale: 0.98 }}
-              transition={{
-                type: "spring",
-                stiffness: 340,
-                damping: 24,
-                delay: idx * 0.04,
-              }}
               onClick={() => triggerHaptic("nav")}
               data-cursor="highlight"
               data-cursor-text="Open"
-              className={`tactile-press interactive-card group relative flex flex-col justify-between overflow-hidden rounded-3xl border border-line bg-surface p-6 transition-shadow duration-300 hover:border-accent/60 hover:shadow-[0_22px_48px_-22px_rgba(15,23,42,0.28)] ${
+              className={`tactile-press interactive-card group relative flex flex-col justify-between overflow-hidden rounded-3xl border border-line bg-surface p-6 transition-all duration-300 hover:-translate-y-1.5 hover:scale-[1.015] hover:border-accent/60 hover:shadow-[0_22px_48px_-22px_rgba(15,23,42,0.28)] active:scale-[0.98] ${
                 platform.span ?? ""
               }`}
             >
@@ -182,7 +196,7 @@ export function ConnectHub() {
                   <PlatformIcon id={platform.id} />
                 </div>
                 <span className="flex h-8 w-8 items-center justify-center rounded-full border border-line text-muted transition-all group-hover:border-accent group-hover:bg-accent group-hover:text-accent-ink">
-                  <ArrowUpRight className="h-4 w-4" />
+                  <Icon icon={ArrowUpRight} className="h-4 w-4" />
                 </span>
               </div>
 
@@ -192,12 +206,12 @@ export function ConnectHub() {
                     {platform.name}
                   </h2>
                 </div>
-                <p className="mt-0.5 font-mono text-[11px] font-semibold text-accent-text">
+                <p data-copyable="true" className="mt-0.5 font-mono text-[11px] font-semibold text-accent-text">
                   {platform.handle}
                 </p>
                 <p className="mt-2 text-sm leading-relaxed text-muted">{platform.tagline}</p>
               </div>
-            </motion.a>
+            </a>
           ))}
         </div>
       </section>

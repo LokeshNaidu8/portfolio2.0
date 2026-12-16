@@ -1,16 +1,51 @@
 import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
+import { isProductionProtectionActive } from "@/lib/envGuard";
+import { createRateLimiter, extractClientIp } from "@/lib/rate-limit";
 import {
   formatRazorpayGatewayError,
   normalizeEnvCredential,
   validateChaiOrderInput,
 } from "@/lib/razorpay";
+import { isValidSameOriginRequest } from "@/lib/request-guard";
 
 export const runtime = "nodejs";
 
 const RAZORPAY_ORDERS_ENDPOINT = "https://api.razorpay.com/v1/orders";
+const orderRateLimiter = createRateLimiter({ maxRequests: 25, windowMs: 60_000 });
 
 export async function POST(request: Request) {
+  if (!isValidSameOriginRequest(request.headers)) {
+    return NextResponse.json(
+      { error: "Forbidden: invalid request origin." },
+      { status: 403, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  const host =
+    request.headers.get("x-forwarded-host") || request.headers.get("host") || "";
+  if (
+    isProductionProtectionActive(host, {
+      origin: request.headers.get("origin"),
+      referer: request.headers.get("referer"),
+    })
+  ) {
+    const clientIp = extractClientIp(request.headers);
+    const rateDecision = orderRateLimiter.check(`create-order:${clientIp}`);
+    if (!rateDecision.allowed) {
+      return NextResponse.json(
+        { error: "Too many payment attempts. Please wait a moment and retry." },
+        {
+          status: 429,
+          headers: {
+            "Cache-Control": "no-store",
+            "Retry-After": String(rateDecision.retryAfterSeconds),
+          },
+        },
+      );
+    }
+  }
+
   let body: Record<string, unknown>;
   try {
     const parsed: unknown = await request.json();

@@ -69,12 +69,12 @@ const fontSizeFor = (text: string) => {
 function panelBackground(index: number): string {
   const pct = Math.round((index / (PANEL_COUNT - 1)) * 100);
   if (index < 2) {
-    return `linear-gradient(180deg, hsl(var(--accent)) 0%, color-mix(in srgb, hsl(var(--accent)) ${100 - pct * 0.4}%, hsl(var(--accent-2))) 100%)`;
+    return `linear-gradient(180deg, hsl(var(--ui-accent)) 0%, color-mix(in srgb, hsl(var(--ui-accent)) ${100 - pct * 0.4}%, hsl(var(--ui-accent-2))) 100%)`;
   }
   if (index < 4) {
-    return `linear-gradient(180deg, color-mix(in srgb, hsl(var(--accent)) 55%, hsl(var(--accent-2))) 0%, hsl(var(--accent-2)) 100%)`;
+    return `linear-gradient(180deg, color-mix(in srgb, hsl(var(--ui-accent)) 55%, hsl(var(--ui-accent-2))) 0%, hsl(var(--ui-accent-2)) 100%)`;
   }
-  return `linear-gradient(180deg, hsl(var(--accent-2)) 0%, color-mix(in srgb, hsl(var(--accent-2)) 45%, hsl(var(--accent-3))) 100%)`;
+  return `linear-gradient(180deg, hsl(var(--ui-accent-2)) 0%, color-mix(in srgb, hsl(var(--ui-accent-2)) 45%, hsl(var(--ui-accent-3))) 100%)`;
 }
 
 export function TransitionProvider({ children }: { children: React.ReactNode }) {

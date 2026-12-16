@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import gsap from "gsap";
 import { usePalette } from "@/components/theme/theme-context";
+import { useStyleProtection } from "@/components/StyleProtectionProvider";
 import {
   computeVelocityStretch,
   getHighlightRotationSpeed,
@@ -21,20 +22,8 @@ const INTERACTIVE_SELECTOR =
   'a, button, [role="button"], [role="tab"], [role="switch"], select, summary';
 const HIGHLIGHT_SELECTOR = '.interactive-card, [data-cursor="highlight"]';
 
-/**
- * Dual-Layer Theme- & Overlay-Adaptive Glassmorphic Custom Cursor powered by GSAP quickTo.
- *
- * - Mounted once at root layout level (z-index: 9999, pointer-events: none)
- * - Shape syncs seamlessly with the active background overlay:
- *   - Radial / Off -> Circle
- *   - Nodes (constellation) -> Centroid-centered Equilateral Triangle
- *   - Isometric & Grid -> Architectural Square
- * - Triangle & Square rotate smoothly alongside resizing when hovering highlighted areas
- * - Inner Core (7px–10px): near-instant tracking (0.12s power3.out)
- * - Outer Glass Aura: smooth trailing aura (0.38s power3.out)
- * - Zero React setState on mousemove or hover: all transforms & labels update directly on refs
- */
 export function CustomCursor() {
+  const { isAutomated, ready } = useStyleProtection();
   const { customCursorEnabled, overlay } = usePalette();
   const [eligible, setEligible] = useState(false);
 
@@ -76,7 +65,7 @@ export function CustomCursor() {
     };
   }, []);
 
-  const active = eligible && customCursorEnabled;
+  const active = ready && !isAutomated && eligible && customCursorEnabled;
 
   useEffect(() => {
     if (!active) {
@@ -140,7 +129,7 @@ export function CustomCursor() {
         return;
       }
       const spread = (8 + waveRipple.glow * 12).toFixed(1);
-      ringSurfaceEl.style.boxShadow = `0 0 ${spread}px hsl(var(--accent) / ${(waveRipple.glow * 0.34).toFixed(3)})`;
+      ringSurfaceEl.style.boxShadow = `0 0 ${spread}px hsl(var(--ui-accent) / ${(waveRipple.glow * 0.34).toFixed(3)})`;
     };
     const unsubWave = subscribeWaveMilestones((ev) => {
       gsap.killTweensOf(waveRipple);
@@ -559,20 +548,20 @@ export function CustomCursor() {
           <svg
             viewBox="0 0 100 100"
             className="h-[10px] w-[10px] overflow-visible"
-            style={{ filter: "drop-shadow(0 0 5px hsl(var(--accent) / 0.65))" }}
+            style={{ filter: "drop-shadow(0 0 5px hsl(var(--ui-accent) / 0.65))" }}
             aria-hidden="true"
           >
             <polygon
               points="50,4 89.84,73 10.16,73"
-              style={{ fill: "hsl(var(--accent))" }}
+              style={{ fill: "hsl(var(--ui-accent))" }}
             />
           </svg>
         ) : (
           <div
             className={shape === "square" ? "h-[7px] w-[7px] rounded-[1.5px]" : "h-[7px] w-[7px] rounded-full"}
             style={{
-              backgroundColor: "hsl(var(--accent))",
-              boxShadow: "0 0 10px 1px hsl(var(--accent) / 0.55)",
+              backgroundColor: "hsl(var(--ui-accent))",
+              boxShadow: "0 0 10px 1px hsl(var(--ui-accent) / 0.55)",
             }}
           />
         )}

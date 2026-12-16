@@ -2,13 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   CHAI_PRICE_MAP,
-  computeRazorpaySignature,
   formatRazorpayGatewayError,
   hslTokenToHex,
   normalizeEnvCredential,
   validateChaiOrderInput,
-  verifyRazorpaySignature,
 } from "./razorpay";
+import {
+  computeRazorpaySignature,
+  verifyRazorpaySignature,
+} from "./razorpay-server";
 
 test("CHAI_PRICE_MAP enforces authoritative server-side INR pricing for all 4 tiers", () => {
   assert.equal(CHAI_PRICE_MAP["chai"].priceInr, 20);

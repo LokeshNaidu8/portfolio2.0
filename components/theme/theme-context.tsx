@@ -136,7 +136,7 @@ export function PaletteProvider({ children }: { children: React.ReactNode }) {
     const vars = buildVars(seed, mode, studioThemeId);
     const root = document.documentElement;
     Object.entries(vars).forEach(([k, v]) => root.style.setProperty(k, v));
-    root.style.setProperty("--h", String(seed.hue));
+    root.style.setProperty("--ui-hue", String(seed.hue));
     root.dataset.studioTheme = studioThemeId ?? "custom";
     setPaletteRevision((rev) => rev + 1);
   }, [seed, mode, studioThemeId, mounted]);

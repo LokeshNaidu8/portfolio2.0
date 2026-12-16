@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 
@@ -99,7 +98,7 @@ export function KineticHeadline({
 }
 
 /**
- * Playful spring word-flip ticker for Lokesh's witty developer hooks.
+ * Playful GSAP word-flip ticker for Lokesh's witty developer hooks.
  * Automatically pauses when scrolled offscreen or tab is hidden to avoid background re-renders.
  */
 export function WordFlip({
@@ -112,12 +111,13 @@ export function WordFlip({
   className?: string;
 }) {
   const hostRef = useRef<HTMLSpanElement>(null);
+  const wordRef = useRef<HTMLSpanElement>(null);
   const inViewRef = useRef(true);
   const [index, setIndex] = useState(0);
-  const reduced = useReducedMotion();
 
   useEffect(() => {
-    if (reduced || phrases.length <= 1) return;
+    if (phrases.length <= 1) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
     const el = hostRef.current;
     let observer: IntersectionObserver | null = null;
@@ -133,38 +133,56 @@ export function WordFlip({
 
     const id = window.setInterval(() => {
       if (document.hidden || !inViewRef.current) return;
-      setIndex((prev) => (prev + 1) % phrases.length);
+      const wordEl = wordRef.current;
+      if (!wordEl) {
+        setIndex((prev) => (prev + 1) % phrases.length);
+        return;
+      }
+      gsap.to(wordEl, {
+        y: -10,
+        opacity: 0,
+        duration: 0.16,
+        ease: "power2.in",
+        onComplete: () => {
+          setIndex((prev) => (prev + 1) % phrases.length);
+        },
+      });
     }, intervalMs);
 
     return () => {
       window.clearInterval(id);
       observer?.disconnect();
     };
-  }, [phrases.length, intervalMs, reduced]);
+  }, [phrases.length, intervalMs]);
+
+  useEffect(() => {
+    const wordEl = wordRef.current;
+    if (!wordEl) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      gsap.set(wordEl, { y: 0, opacity: 1 });
+      return;
+    }
+    gsap.fromTo(
+      wordEl,
+      { y: 10, opacity: 0 },
+      { y: 0, opacity: 1, duration: 0.24, ease: "power3.out", clearProps: "transform" },
+    );
+  }, [index]);
 
   return (
     <span
       ref={hostRef}
       className={`relative inline-flex items-baseline overflow-hidden align-baseline ${className}`}
     >
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.span
-          key={phrases[index]}
-          initial={reduced ? false : { y: 12, opacity: 0 }}
-          animate={{ y: 0, opacity: 1 }}
-          exit={reduced ? undefined : { y: -12, opacity: 0 }}
-          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-          className="inline-block font-semibold text-accent-text"
-        >
-          {phrases[index]}
-        </motion.span>
-      </AnimatePresence>
+      <span ref={wordRef} className="inline-block font-semibold text-accent-text">
+        {phrases[index]}
+      </span>
     </span>
   );
 }
 
 /**
- * Smooth GPU page entrance wrapper for Barba-transitioned pages.
+ * Smooth GPU page entrance wrapper for route-transitioned pages (powered by GSAP).
  */
 export function PageMotion({
   children,
@@ -173,16 +191,27 @@ export function PageMotion({
   children: React.ReactNode;
   className?: string;
 }) {
-  const reduced = useReducedMotion();
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+    const ctx = gsap.context(() => {
+      gsap.fromTo(
+        el,
+        { opacity: 0.99, y: 10 },
+        { opacity: 1, y: 0, duration: 0.34, ease: "power3.out", clearProps: "transform" },
+      );
+    }, el);
+
+    return () => ctx.revert();
+  }, []);
 
   return (
-    <motion.div
-      initial={reduced ? false : { opacity: 0.99, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.34, ease: [0.16, 1, 0.3, 1] }}
-      className={className}
-    >
+    <div ref={wrapRef} className={className}>
       {children}
-    </motion.div>
+    </div>
   );
 }

@@ -1,12 +1,19 @@
 "use client";
 
-import { motion } from "framer-motion";
+import { useEffect, useRef } from "react";
+import gsap from "gsap";
+import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { ArrowUpRight, Briefcase } from "lucide-react";
 import { TransitionLink } from "@/components/transition/transition-link";
+import { Icon } from "@/components/ui/icon";
 import { triggerHaptic } from "@/lib/haptics";
 import { EXPERIENCE, type ExperienceItem } from "@/lib/site";
 
-function ExperienceRow({ item, expanded, index }: { item: ExperienceItem; expanded: boolean; index: number }) {
+if (typeof window !== "undefined") {
+  gsap.registerPlugin(ScrollTrigger);
+}
+
+function ExperienceRow({ item, expanded }: { item: ExperienceItem; expanded: boolean }) {
   const inner = (
     <div className="relative grid grid-cols-12 items-baseline gap-4 px-4 py-7 transition-colors group-hover:bg-accent/6 md:px-5 md:py-8">
       <div className="col-span-12 space-y-1.5 md:col-span-3">
@@ -38,7 +45,7 @@ function ExperienceRow({ item, expanded, index }: { item: ExperienceItem; expand
               className="tactile-press inline-flex items-center gap-1.5 transition-colors hover:text-accent-text"
             >
               <span>{item.company}</span>
-              <ArrowUpRight className="h-4 w-4 opacity-60" />
+              <Icon icon={ArrowUpRight} className="h-4 w-4 opacity-60" />
             </a>
           </h3>
         ) : (
@@ -86,11 +93,8 @@ function ExperienceRow({ item, expanded, index }: { item: ExperienceItem; expand
   );
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, amount: 0.2 }}
-      transition={{ duration: 0.45, delay: index * 0.08, ease: [0.16, 1, 0.3, 1] }}
+    <div
+      data-exp-row
       className="group relative border-b border-line"
     >
       {expanded ? (
@@ -105,7 +109,7 @@ function ExperienceRow({ item, expanded, index }: { item: ExperienceItem; expand
           {inner}
         </TransitionLink>
       )}
-    </motion.div>
+    </div>
   );
 }
 
@@ -116,19 +120,52 @@ export function WorkIndex({
   heading?: string;
   expanded?: boolean;
 }) {
+  const sectionRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const el = sectionRef.current;
+    if (!el) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+    const rows = el.querySelectorAll<HTMLElement>("[data-exp-row]");
+    if (!rows.length) return;
+
+    const ctx = gsap.context(() => {
+      rows.forEach((row, index) => {
+        gsap.from(row, {
+          opacity: 0,
+          y: 20,
+          duration: 0.45,
+          delay: index * 0.08,
+          ease: "power3.out",
+          clearProps: "transform",
+          scrollTrigger: {
+            trigger: row,
+            start: "top 88%",
+            once: true,
+          },
+        });
+      });
+    }, el);
+
+    return () => ctx.revert();
+  }, []);
+
   return (
-    <section className="shell py-14 md:py-20">
-      <div className="mb-6 flex items-center justify-between border-b border-line pb-4">
+    <section ref={sectionRef} className="shell py-14 md:py-20">
+      <div className="mb-8 flex items-end justify-between border-b border-line pb-4">
         <div className="flex items-center gap-2.5">
-          <Briefcase className="h-4 w-4 text-accent-text" />
-          <h2 className="eyebrow font-semibold uppercase tracking-[0.16em] text-ink">{heading}</h2>
+          <Icon icon={Briefcase} className="h-4 w-4 text-accent-text" />
+          <h2 className="eyebrow uppercase tracking-[0.18em]">{heading}</h2>
         </div>
-        <span className="font-mono text-[11px] text-muted">{EXPERIENCE.length} roles</span>
+        <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-muted">
+          2021 — Present · Mumbai
+        </span>
       </div>
 
-      <div className="overflow-hidden rounded-2xl border border-line bg-surface/80">
-        {EXPERIENCE.map((item, idx) => (
-          <ExperienceRow key={item.slug} item={item} expanded={expanded} index={idx} />
+      <div className="border-t border-line">
+        {EXPERIENCE.map((item) => (
+          <ExperienceRow key={item.slug} item={item} expanded={expanded} />
         ))}
       </div>
     </section>

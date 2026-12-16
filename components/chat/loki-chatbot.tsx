@@ -293,7 +293,7 @@ export function LokiChatbot() {
       {/* Scrollable Chat Viewport */}
       <div
         ref={listRef}
-        data-lenis-prevent
+        data-scroll-prevent
         data-testid="loki-chat-feed"
         className="h-[420px] space-y-4 overflow-y-auto bg-bg/40 p-5 sm:h-[460px] sm:p-6"
       >

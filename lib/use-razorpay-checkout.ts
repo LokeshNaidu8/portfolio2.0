@@ -101,7 +101,7 @@ function loadRazorpayCheckoutScript(): Promise<void> {
 function readActiveThemeHex(): string {
   if (typeof window === "undefined") return "#0EA5E9";
   const accentToken = getComputedStyle(document.documentElement)
-    .getPropertyValue("--accent")
+    .getPropertyValue("--ui-accent")
     .trim();
   return hslTokenToHex(accentToken, "#0EA5E9");
 }

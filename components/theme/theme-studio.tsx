@@ -177,7 +177,7 @@ export function ThemeStudio() {
             </button>
           </ModalHeader>
 
-          <ModalBody data-lenis-prevent>
+          <ModalBody data-scroll-prevent>
             {/* Appearance, Custom Cursor & Haptics Quick Controls */}
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
               <div className="flex items-center gap-3">
@@ -430,12 +430,12 @@ export function ThemeStudio() {
                 <div>
                   <span className="text-xs font-medium text-muted">Live Palette</span>
                   <div className="mt-2 grid grid-cols-5 overflow-hidden rounded-xl border border-line">
-                    {(["--bg", "--surface", "--accent", "--accent-2", "--accent-3"] as const).map(
+                    {(["--ui-bg", "--ui-surface", "--ui-accent", "--ui-accent-2", "--ui-accent-3"] as const).map(
                       (v) => (
                         <div key={v} className="border-r border-line last:border-r-0">
                           <div className="h-10 sm:h-12" style={{ background: `hsl(var(${v}))` }} />
                           <div className="border-t border-line px-1 py-1 text-center font-mono text-[10px] text-muted">
-                            {v.replace("--", "")}
+                            {v.replace("--ui-", "")}
                           </div>
                         </div>
                       ),

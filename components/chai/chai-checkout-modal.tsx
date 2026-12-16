@@ -130,7 +130,7 @@ export function ChaiCheckoutModal({
         body: "px-5 py-5 sm:px-6",
       }}
     >
-      <ModalContent data-lenis-prevent>
+      <ModalContent data-scroll-prevent>
         {() => (
           <>
             {/* Glassmorphic Active-Theme Checkout Header */}
@@ -139,7 +139,7 @@ export function ChaiCheckoutModal({
                 className="relative overflow-hidden border-b border-line/60 px-5 py-4 sm:px-6"
                 style={{
                   backgroundImage:
-                    "linear-gradient(125deg, hsl(var(--accent) / 0.22), hsl(var(--accent-2) / 0.14), hsl(var(--accent-3) / 0.16))",
+                    "linear-gradient(125deg, hsl(var(--ui-accent) / 0.22), hsl(var(--ui-accent-2) / 0.14), hsl(var(--ui-accent-3) / 0.16))",
                 }}
               >
                 <div className="flex items-center justify-between gap-3">
@@ -148,7 +148,7 @@ export function ChaiCheckoutModal({
                       className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-white shadow-md"
                       style={{
                         backgroundImage:
-                          "linear-gradient(135deg, hsl(var(--accent)), hsl(var(--accent-2)))",
+                          "linear-gradient(135deg, hsl(var(--ui-accent)), hsl(var(--ui-accent-2)))",
                       }}
                     >
                       <Coffee className="h-5 w-5" />

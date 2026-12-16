@@ -1,6 +1,9 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { NextResponse, type NextRequest } from "next/server";
+import { isProductionProtectionActive } from "@/lib/envGuard";
+import { createRateLimiter, extractClientIp } from "@/lib/rate-limit";
+import { isValidSameOriginRequest } from "@/lib/request-guard";
 import {
   buildResumeHeaders,
   resolveResumeDisposition,
@@ -8,6 +11,8 @@ import {
 } from "@/lib/resume-download";
 
 export const runtime = "nodejs";
+
+const resumeRateLimiter = createRateLimiter({ maxRequests: 30, windowMs: 60_000 });
 
 const RESUME_DISK_PATH = path.join(
   process.cwd(),
@@ -18,6 +23,34 @@ const RESUME_DISK_PATH = path.join(
 );
 
 export async function GET(request: NextRequest) {
+  const host =
+    request.headers.get("x-forwarded-host") || request.headers.get("host") || "";
+  const protectionActive = isProductionProtectionActive(host, {
+    origin: request.headers.get("origin"),
+    referer: request.headers.get("referer"),
+  });
+
+  if (protectionActive) {
+    if (request.headers.get("origin") && !isValidSameOriginRequest(request.headers)) {
+      return NextResponse.json(
+        { error: "Forbidden: invalid request origin." },
+        { status: 403 },
+      );
+    }
+
+    const clientIp = extractClientIp(request.headers);
+    const rateDecision = resumeRateLimiter.check(`resume:${clientIp}`);
+    if (!rateDecision.allowed) {
+      return NextResponse.json(
+        { error: "Too many download requests. Please retry shortly." },
+        {
+          status: 429,
+          headers: { "Retry-After": String(rateDecision.retryAfterSeconds) },
+        },
+      );
+    }
+  }
+
   try {
     const pdfBuffer = await readFile(RESUME_DISK_PATH);
     const disposition = resolveResumeDisposition(

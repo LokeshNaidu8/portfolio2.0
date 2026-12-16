@@ -1,10 +1,9 @@
 "use client";
 
 import { useDeferredValue, useEffect, useState, useTransition } from "react";
-import { motion } from "framer-motion";
-import { Card, CardBody, CardFooter } from "@heroui/react";
 import { Code2, ExternalLink, Loader2, Sparkles } from "lucide-react";
 import { CipherText } from "@/components/ui/cipher-text";
+import { Icon } from "@/components/ui/icon";
 import { triggerHaptic } from "@/lib/haptics";
 import { FEATURED_PROJECTS, type ProjectCategory } from "@/lib/site";
 
@@ -55,8 +54,6 @@ export function WorkShowcase() {
 
   const isFiltering = isPending || selectedCategory !== deferredCategory;
 
-  // Only surface the skeleton shimmer if a filter transition actually takes > 120ms,
-  // keeping fast swaps instantaneous while preventing blank/frozen states on slower devices.
   useEffect(() => {
     if (!isFiltering) {
       setShowSlowLoading(false);
@@ -113,7 +110,7 @@ export function WorkShowcase() {
                 }`}
               >
                 {active && showSlowLoading && (
-                  <Loader2 className="h-3 w-3 animate-spin shrink-0" aria-hidden />
+                  <Icon icon={Loader2} className="h-3 w-3 shrink-0 animate-spin" aria-hidden />
                 )}
                 <span>{category}</span>
               </button>
@@ -135,31 +132,19 @@ export function WorkShowcase() {
           ))}
         </div>
       ) : (
-        <motion.div
+        <div
           key={deferredCategory}
-          initial={{ opacity: 0.25, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
           className="grid gap-6 md:grid-cols-2 lg:grid-cols-3"
         >
-          {filtered.map((project, idx) => {
+          {filtered.map((project) => {
             const hue = project.accentHue;
             const secondHue = (hue + 52) % 360;
             return (
-              <motion.div
+              <div
                 key={project.id}
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                whileHover={{ y: -6 }}
-                transition={{
-                  duration: 0.24,
-                  ease: [0.16, 1, 0.3, 1],
-                  delay: Math.min(idx * 0.035, 0.14),
-                }}
-                className="h-full"
+                className="h-full transition-transform duration-300 hover:-translate-y-1.5"
               >
-                <Card
-                  shadow="none"
+                <article
                   data-cursor="highlight"
                   onClick={(e) => {
                     if ((e.target as HTMLElement).closest("a, button")) return;
@@ -176,7 +161,7 @@ export function WorkShowcase() {
                     }}
                   />
 
-                  <CardBody className="flex flex-1 flex-col gap-3 p-6">
+                  <div className="flex flex-1 flex-col gap-3 p-6">
                     <div className="flex items-center justify-between gap-2">
                       <span
                         className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em]"
@@ -189,7 +174,7 @@ export function WorkShowcase() {
                           <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-amber-500">
                             <span
                               aria-hidden
-                              className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse"
+                              className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-500"
                             />
                             {project.status}
                           </span>
@@ -203,7 +188,7 @@ export function WorkShowcase() {
                     </h3>
 
                     <p className="flex items-start gap-1.5 text-sm font-medium italic text-accent-text">
-                      <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <Icon icon={Sparkles} className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                       <span>&ldquo;{project.tagline}&rdquo;</span>
                     </p>
 
@@ -230,9 +215,9 @@ export function WorkShowcase() {
                         {project.stack.join(" · ")}
                       </p>
                     </div>
-                  </CardBody>
+                  </div>
 
-                  <CardFooter className="flex items-center justify-between border-t border-line/80 px-6 py-4">
+                  <div className="flex items-center justify-between border-t border-line/80 px-6 py-4">
                     <div className="flex items-center gap-4">
                       {project.liveUrl && (
                         <a
@@ -243,7 +228,7 @@ export function WorkShowcase() {
                           className="tactile-press kinetic-underline inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-accent-text"
                         >
                           <span>Live Demo</span>
-                          <ExternalLink className="h-3.5 w-3.5" />
+                          <Icon icon={ExternalLink} className="h-3.5 w-3.5" />
                         </a>
                       )}
                       {project.githubUrl && (
@@ -254,7 +239,7 @@ export function WorkShowcase() {
                           onClick={() => triggerHaptic("select")}
                           className="tactile-press kinetic-underline inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-muted transition-colors hover:text-ink"
                         >
-                          <Code2 className="h-3.5 w-3.5" />
+                          <Icon icon={Code2} className="h-3.5 w-3.5" />
                           <span>GitHub</span>
                         </a>
                       )}
@@ -265,12 +250,12 @@ export function WorkShowcase() {
                         Featured
                       </span>
                     )}
-                  </CardFooter>
-                </Card>
-              </motion.div>
+                  </div>
+                </article>
+              </div>
             );
           })}
-        </motion.div>
+        </div>
       )}
     </section>
   );

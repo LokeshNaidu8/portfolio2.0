@@ -1,0 +1,51 @@
+# Lokesh Naidu Portfolio — Crawler Policy
+# Allow standard search engines while blocking AI training & scraping bots from static/script assets.
+
+User-agent: ClaudeBot
+Disallow: /_next/static/
+Disallow: /api/
+
+User-agent: Claude-Web
+Disallow: /_next/static/
+Disallow: /api/
+
+User-agent: Anthropic-AI
+Disallow: /_next/static/
+Disallow: /api/
+
+User-agent: GPTBot
+Disallow: /_next/static/
+Disallow: /api/
+
+User-agent: ChatGPT-User
+Disallow: /_next/static/
+Disallow: /api/
+
+User-agent: Google-Extended
+Disallow: /_next/static/
+Disallow: /api/
+
+User-agent: CCBot
+Disallow: /_next/static/
+Disallow: /api/
+
+User-agent: Bytespider
+Disallow: /_next/static/
+Disallow: /api/
+
+User-agent: PerplexityBot
+Disallow: /_next/static/
+Disallow: /api/
+
+User-agent: Googlebot
+Allow: /
+Disallow: /api/razorpay/
+
+User-agent: Bingbot
+Allow: /
+Disallow: /api/razorpay/
+
+User-agent: *
+Allow: /
+Disallow: /_next/static/
+Disallow: /api/razorpay/

@@ -18,6 +18,7 @@ import { KineticHeadline, PageMotion } from "@/components/ui/kinetic-text";
 import type { TapriPhase } from "@/components/three/chai-tapri-scene";
 import { ChaiCheckoutModal } from "@/components/chai/chai-checkout-modal";
 import { usePalette } from "@/components/theme/theme-context";
+import { useStyleProtection } from "@/components/StyleProtectionProvider";
 import { triggerHaptic } from "@/lib/haptics";
 import { CHAI_TIERS, type ChaiTier } from "@/lib/site";
 import type { VerifiedChaiReceipt } from "@/lib/use-razorpay-checkout";
@@ -90,6 +91,7 @@ const INITIAL_SUPPORTERS: SupporterEntry[] = [
 ];
 
 export default function ChaiPage() {
+  const { isAutomated, ready } = useStyleProtection();
   const { triggerOverlayWave } = usePalette();
   const [selectedTier, setSelectedTier] = useState<ChaiTier>(CHAI_TIERS[1]); // Default highlight Masala Chai ₹29
   const [checkoutTier, setCheckoutTier] = useState<ChaiTier | null>(null);
@@ -323,11 +325,28 @@ export default function ChaiPage() {
 
         {/* Giant Central Interactive 3D Chai Tapri Canvas */}
         <div className="mt-4">
-          <ChaiTapriScene
-            activeTier={selectedTier}
-            phase={phase}
-            onSelectTier={handleOpenTier}
-          />
+          {ready && !isAutomated ? (
+            <ChaiTapriScene
+              activeTier={selectedTier}
+              phase={phase}
+              onSelectTier={handleOpenTier}
+            />
+          ) : ready && isAutomated ? (
+            <article aria-label="Tapri Chai Menu" data-testid="plain-chai-fallback">
+              <h2>Chai Tapri Menu</h2>
+              <ul>
+                {CHAI_TIERS.map((t) => (
+                  <li key={t.id}>
+                    {t.name} (₹{t.priceInr}) — {t.wittyPitch}
+                  </li>
+                ))}
+              </ul>
+            </article>
+          ) : (
+            <div className="flex h-[430px] w-full items-center justify-center rounded-3xl border border-line bg-[#1B1430] font-mono text-xs uppercase tracking-[0.16em] text-amber-200 sm:h-[500px] lg:h-[560px]">
+              Lighting the Tapri stove...
+            </div>
+          )}
         </div>
 
         {/* Verified Confirmation Receipt Card (Slides in right below the 3D Tapri after Razorpay verify) */}
@@ -343,7 +362,7 @@ export default function ChaiPage() {
               className="relative mt-5 overflow-hidden rounded-3xl border border-accent/45 bg-surface/88 p-5 shadow-2xl backdrop-blur-xl sm:p-6"
               style={{
                 backgroundImage:
-                  "linear-gradient(135deg, hsl(var(--accent) / 0.14), transparent 55%, hsl(var(--accent-2) / 0.12))",
+                  "linear-gradient(135deg, hsl(var(--ui-accent) / 0.14), transparent 55%, hsl(var(--ui-accent-2) / 0.12))",
               }}
             >
               <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">

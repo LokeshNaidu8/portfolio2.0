@@ -16,3 +16,12 @@ test("buildCipherFrame settles cleanly back to exact original text at progress 1
   assert.equal(buildCipherFrame(input, 1, 12), input);
   assert.notEqual(buildCipherFrame(input, 0, 5), input);
 });
+
+test("buildCipherFrame keeps narrow characters in narrow glyph buckets without wide symbols", () => {
+  const narrowWord = "iljftr";
+  for (let seed = 1; seed <= 12; seed++) {
+    const scrambled = buildCipherFrame(narrowWord, 0, seed);
+    assert.match(scrambled, /^[iljftr1]+$/);
+    assert.doesNotMatch(scrambled, /[mwMW+_/\-08]/);
+  }
+});

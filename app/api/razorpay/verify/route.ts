@@ -1,9 +1,46 @@
 import { NextResponse } from "next/server";
-import { normalizeEnvCredential, verifyRazorpaySignature } from "@/lib/razorpay";
+import { isProductionProtectionActive } from "@/lib/envGuard";
+import { createRateLimiter, extractClientIp } from "@/lib/rate-limit";
+import { normalizeEnvCredential } from "@/lib/razorpay";
+import { verifyRazorpaySignature } from "@/lib/razorpay-server";
+import { isValidSameOriginRequest } from "@/lib/request-guard";
 
 export const runtime = "nodejs";
 
+const verifyRateLimiter = createRateLimiter({ maxRequests: 25, windowMs: 60_000 });
+
 export async function POST(request: Request) {
+  if (!isValidSameOriginRequest(request.headers)) {
+    return NextResponse.json(
+      { verified: false, error: "Forbidden: invalid request origin." },
+      { status: 403, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  const host =
+    request.headers.get("x-forwarded-host") || request.headers.get("host") || "";
+  if (
+    isProductionProtectionActive(host, {
+      origin: request.headers.get("origin"),
+      referer: request.headers.get("referer"),
+    })
+  ) {
+    const clientIp = extractClientIp(request.headers);
+    const rateDecision = verifyRateLimiter.check(`verify:${clientIp}`);
+    if (!rateDecision.allowed) {
+      return NextResponse.json(
+        { verified: false, error: "Too many verification requests. Please wait a moment." },
+        {
+          status: 429,
+          headers: {
+            "Cache-Control": "no-store",
+            "Retry-After": String(rateDecision.retryAfterSeconds),
+          },
+        },
+      );
+    }
+  }
+
   let body: Record<string, unknown>;
   try {
     const parsed: unknown = await request.json();

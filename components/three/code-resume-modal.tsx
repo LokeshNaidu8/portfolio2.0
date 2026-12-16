@@ -400,7 +400,7 @@ export function CodeResumeModal({
             className="pointer-events-none fixed left-1/2 top-1/2 h-[78vh] w-[min(92vw,1080px)] -translate-x-1/2 -translate-y-1/2 rounded-[36px] opacity-60 blur-3xl"
             style={{
               background:
-                "radial-gradient(circle at 50% 40%, color-mix(in srgb, var(--accent) 34%, transparent), color-mix(in srgb, var(--accent-2) 18%, transparent) 55%, transparent 78%)",
+                "radial-gradient(circle at 50% 40%, color-mix(in srgb, hsl(var(--ui-accent)) 34%, transparent), color-mix(in srgb, hsl(var(--ui-accent-2)) 18%, transparent) 55%, transparent 78%)",
             }}
           />
 
@@ -564,7 +564,7 @@ export function CodeResumeModal({
 
               {/* Scrollable Code Editor */}
               <div
-                data-lenis-prevent
+                data-scroll-prevent
                 className="min-h-0 flex-1 overflow-auto bg-[#0a0f1c] px-3 py-4 font-mono text-[12px] leading-6 sm:px-5 sm:text-[13px]"
               >
                 <div className="min-w-max">
@@ -579,7 +579,7 @@ export function CodeResumeModal({
                       >
                         {String(idx + 1).padStart(2, "0")}
                       </span>
-                      <code className="whitespace-pre">
+                      <code data-copyable="true" className="whitespace-pre">
                         {tokens.length === 0 ? (
                           "\u00A0"
                         ) : (

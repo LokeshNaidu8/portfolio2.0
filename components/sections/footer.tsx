@@ -17,6 +17,7 @@ export function Footer() {
           <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-muted">
             <a
               href={`mailto:${SITE.email}`}
+              data-copyable="true"
               onClick={() => triggerHaptic("nav")}
               className="tactile-press kinetic-underline pb-0.5 transition-colors hover:text-ink"
             >
@@ -24,6 +25,7 @@ export function Footer() {
             </a>
             <a
               href={SITE.phoneHref}
+              data-copyable="true"
               onClick={() => triggerHaptic("nav")}
               className="tactile-press kinetic-underline pb-0.5 transition-colors hover:text-ink"
             >

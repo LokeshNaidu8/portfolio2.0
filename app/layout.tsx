@@ -9,11 +9,13 @@ import { Footer } from "@/components/sections/footer";
 import { GeoBgCanvas } from "@/components/bg/geo-bg-canvas";
 import { ThemeOverlayDock } from "@/components/bg/theme-overlay-dock";
 import { CustomCursor } from "@/components/ui/custom-cursor";
-import { StackShield } from "@/components/ui/stack-shield";
+import { StackStealthGuard } from "@/components/StackStealthGuard";
+import { isProductionProtectionActive } from "@/lib/envGuard";
 import { buildBootstrapShieldScript } from "@/lib/stack-shield";
 import { SITE } from "@/lib/site";
 
-const stackShieldBootstrap = buildBootstrapShieldScript();
+const IS_PRODUCTION = isProductionProtectionActive();
+const stackShieldBootstrap = IS_PRODUCTION ? buildBootstrapShieldScript() : "";
 
 const display = Bricolage_Grotesque({
   subsets: ["latin"],
@@ -37,10 +39,10 @@ const noFlash = `
 (function(){
   try {
     var studioMap = {
-      'dark-obsidian': {'--bg':'228 24% 4%','--surface':'226 20% 8%','--line':'224 16% 18%','--ink':'210 20% 96%','--muted':'220 12% 66%','--accent':'190 88% 54%','--accent-2':'34 92% 54%','--accent-3':'318 78% 58%','--accent-ink':'228 30% 6%','--accent-text':'190 92% 66%'},
-      'midnight-warm': {'--bg':'24 22% 5%','--surface':'24 18% 9%','--line':'26 16% 19%','--ink':'34 24% 95%','--muted':'28 12% 66%','--accent':'34 92% 56%','--accent-2':'12 86% 58%','--accent-3':'188 82% 52%','--accent-ink':'24 28% 7%','--accent-text':'36 94% 68%'},
-      'cyber-slate': {'--bg':'218 28% 7%','--surface':'218 24% 11%','--line':'216 20% 22%','--ink':'210 26% 96%','--muted':'215 14% 68%','--accent':'198 92% 56%','--accent-2':'252 86% 66%','--accent-3':'158 80% 50%','--accent-ink':'220 32% 8%','--accent-text':'198 94% 68%'},
-      'minimal-light': {'--bg':'216 22% 98%','--surface':'0 0% 100%','--line':'216 16% 87%','--ink':'222 28% 11%','--muted':'220 12% 42%','--accent':'222 86% 52%','--accent-2':'24 90% 52%','--accent-3':'160 76% 40%','--accent-ink':'0 0% 100%','--accent-text':'222 86% 42%'}
+      'dark-obsidian': {'--ui-bg':'228 24% 4%','--ui-surface':'226 20% 8%','--ui-line':'224 16% 18%','--ui-ink':'210 20% 96%','--ui-muted':'220 12% 66%','--ui-accent':'190 88% 54%','--ui-accent-2':'34 92% 54%','--ui-accent-3':'318 78% 58%','--ui-accent-ink':'228 30% 6%','--ui-accent-text':'190 92% 66%'},
+      'midnight-warm': {'--ui-bg':'24 22% 5%','--ui-surface':'24 18% 9%','--ui-line':'26 16% 19%','--ui-ink':'34 24% 95%','--ui-muted':'28 12% 66%','--ui-accent':'34 92% 56%','--ui-accent-2':'12 86% 58%','--ui-accent-3':'188 82% 52%','--ui-accent-ink':'24 28% 7%','--ui-accent-text':'36 94% 68%'},
+      'cyber-slate': {'--ui-bg':'218 28% 7%','--ui-surface':'218 24% 11%','--ui-line':'216 20% 22%','--ui-ink':'210 26% 96%','--ui-muted':'215 14% 68%','--ui-accent':'198 92% 56%','--ui-accent-2':'252 86% 66%','--ui-accent-3':'158 80% 50%','--ui-accent-ink':'220 32% 8%','--ui-accent-text':'198 94% 68%'},
+      'minimal-light': {'--ui-bg':'216 22% 98%','--ui-surface':'0 0% 100%','--ui-line':'216 16% 87%','--ui-ink':'222 28% 11%','--ui-muted':'220 12% 42%','--ui-accent':'222 86% 52%','--ui-accent-2':'24 90% 52%','--ui-accent-3':'160 76% 40%','--ui-accent-ink':'0 0% 100%','--ui-accent-text':'222 86% 42%'}
     };
     var studioId = localStorage.getItem('loki.portfolio.v2.studioTheme') || 'dark-obsidian';
     if (studioId !== 'none' && studioMap[studioId]) {
@@ -57,13 +59,13 @@ const noFlash = `
     var sat = Math.min(95, Math.max(35, s.softness));
     var dark = !document.documentElement.classList.contains('light');
     var m = dark
-      ? {'--bg':[h2,16,6],'--surface':[h2,15,10],'--line':[h2,14,20],'--ink':[h,12,96],'--muted':[h2,10,68],'--accent':[h,sat,58],'--accent-2':[h2,Math.max(45,sat-4),60],'--accent-3':[h3,Math.max(45,sat-6),56],'--accent-ink':[h,24,98],'--accent-text':[h,Math.max(65,sat),68]}
-      : {'--bg':[h,24,98],'--surface':[0,0,100],'--line':[h,16,87],'--ink':[h2,22,11],'--muted':[h2,11,41],'--accent':[h,sat,51],'--accent-2':[h2,Math.max(45,sat-4),50],'--accent-3':[h3,Math.max(45,sat-8),43],'--accent-ink':[0,0,100],'--accent-text':[h,Math.max(65,sat),40]};
+      ? {'--ui-bg':[h2,16,6],'--ui-surface':[h2,15,10],'--ui-line':[h2,14,20],'--ui-ink':[h,12,96],'--ui-muted':[h2,10,68],'--ui-accent':[h,sat,58],'--ui-accent-2':[h2,Math.max(45,sat-4),60],'--ui-accent-3':[h3,Math.max(45,sat-6),56],'--ui-accent-ink':[h,24,98],'--ui-accent-text':[h,Math.max(65,sat),68]}
+      : {'--ui-bg':[h,24,98],'--ui-surface':[0,0,100],'--ui-line':[h,16,87],'--ui-ink':[h2,22,11],'--ui-muted':[h2,11,41],'--ui-accent':[h,sat,51],'--ui-accent-2':[h2,Math.max(45,sat-4),50],'--ui-accent-3':[h3,Math.max(45,sat-8),43],'--ui-accent-ink':[0,0,100],'--ui-accent-text':[h,Math.max(65,sat),40]};
     Object.keys(m).forEach(function(k){
       var v = m[k];
       document.documentElement.style.setProperty(k, Math.round(v[0]) + ' ' + Math.round(v[1]) + '% ' + Math.round(v[2]) + '%');
     });
-    document.documentElement.style.setProperty('--h', String(Math.round(h)));
+    document.documentElement.style.setProperty('--ui-hue', String(Math.round(h)));
   } catch (e) {}
 })();
 `;
@@ -98,8 +100,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           {/* Global dual-layer GSAP glassmorphic custom cursor (fine-pointer desktop only) */}
           <CustomCursor />
 
-          {/* Scrubs passive framework meta tags and read-only library telemetry globals */}
-          <StackShield />
+          {/* Production-only fingerprint cleanup for third-party globals and DOM markers */}
+          <StackStealthGuard />
         </Providers>
         <script dangerouslySetInnerHTML={{ __html: noFlash + stackShieldBootstrap }} />
       </body>

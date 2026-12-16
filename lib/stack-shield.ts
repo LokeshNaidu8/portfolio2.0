@@ -6,11 +6,14 @@
 
 /**
  * Third-party library telemetry globals that are safe to trap BEFORE hydration
- * (e.g., Three.js writing `window.__THREE__ = REVISION`, GSAP writing `gsapVersions`).
+ * (e.g., Three.js writing `window.__THREE__ = REVISION`, GSAP writing `gsapVersions`,
+ * or global `Lenis`, `gsap`, `ScrollTrigger`).
  */
 export const PRE_HYDRATION_SCRUB_KEYS = [
   "__THREE__",
   "THREE",
+  "gsap",
+  "ScrollTrigger",
   "gsapVersions",
   "GreenSockGlobals",
   "TweenMax",
@@ -19,6 +22,7 @@ export const PRE_HYDRATION_SCRUB_KEYS = [
   "TimelineLite",
   "Lenis",
   "__lenis",
+  "lenis",
   "barba",
   "React",
   "ReactDOM",
@@ -26,10 +30,6 @@ export const PRE_HYDRATION_SCRUB_KEYS = [
 
 /**
  * Framework telemetry globals scrubbed cleanly AFTER React hydration completes inside `useEffect`.
- *
- * Intentionally excludes runtime-critical keys (`__next_f`, `__next_r`, `_gsap`, and the `next`
- * object reference itself, which Next.js 16.5 mutates with `__internal_src_page` during mounts
- * and route transitions; `next.version` and `next` enumerability are masked separately below).
  */
 export const POST_HYDRATION_SCRUB_KEYS = [
   "NEXT_DEPLOYMENT_ID",
@@ -48,12 +48,18 @@ export const SCRUBBED_META_SELECTORS = [
   'meta[name="generator"]',
 ] as const;
 
+const LENIS_HTML_CLASSES = [
+  "lenis",
+  "lenis-smooth",
+  "lenis-stopped",
+  "lenis-scrolling",
+  "lenis-locked",
+  "lenis-autoToggle",
+] as const;
+
 /**
  * Deletes and neuters known tech-stack telemetry globals on a host object (e.g., `window`).
- * Defining a non-enumerable no-op property ensures lazily loaded bundles (such as Three.js
- * setting `window.__THREE__ = REVISION`) silently no-op instead of re-exposing the key.
- * Also masks `window.next.version` and hides `window.next` from enumeration without breaking
- * Next.js 16.5's internal runtime writes (`window.next.__internal_src_page`, `turbopack`).
+ * Never touches `self.__next_f`, `self.__next_r`, `_gsap`, or React fibers.
  */
 export function scrubGlobalFingerprints(
   target: Record<string, unknown>,
@@ -84,8 +90,8 @@ export function scrubGlobalFingerprints(
     }
   }
 
-  // Mask Next.js version fingerprint (`window.next.version`) and hide `window.next` from
-  // `Object.keys(window)` while preserving the object itself for internal App Router hooks.
+  // Conceal `window.next.version` and hide `window.next` from enumeration while keeping
+  // the object reference intact for internal App Router hooks.
   try {
     const nextObj = target.next;
     if (nextObj && typeof nextObj === "object") {
@@ -120,8 +126,7 @@ export function scrubGlobalFingerprints(
 
 /**
  * Neutralizes passive framework meta tags and Next.js stylesheet precedence hints in-place.
- * Never calls `el.remove()` on React-managed `<head>` nodes so React 19's `disappearLayoutEffects`
- * unmount cleanup never encounters a detached node with `parentNode === null`.
+ * Strictly preserves `<meta property="og:*">` tags so social link cards continue working.
  */
 export function scrubDocumentFingerprints(doc: Pick<Document, "querySelectorAll">): number {
   let scrubbed = 0;
@@ -134,7 +139,6 @@ export function scrubDocumentFingerprints(doc: Pick<Document, "querySelectorAll"
     });
   }
 
-  // Strip Next.js internal `data-precedence="next_static/..."` attribute from link tags
   doc.querySelectorAll('link[data-precedence*="next"]').forEach((link) => {
     link.removeAttribute("data-precedence");
     scrubbed += 1;
@@ -144,11 +148,130 @@ export function scrubDocumentFingerprints(doc: Pick<Document, "querySelectorAll"
 }
 
 /**
+ * Strips `lucide` and `lucide-*` class tokens from a rendered `<svg>` while keeping
+ * all layout, sizing, color, and animation utility classes intact.
+ */
+export function stripLucideClassesFromElement(svg: {
+  classList?: {
+    [Symbol.iterator](): IterableIterator<string>;
+    remove(...tokens: string[]): void;
+  };
+  getAttribute?(name: string): string | null;
+  setAttribute?(name: string, value: string): void;
+}): boolean {
+  let modified = false;
+
+  if (svg.classList) {
+    const toRemove = Array.from(svg.classList).filter(
+      (cls) => cls === "lucide" || cls.startsWith("lucide-"),
+    );
+    if (toRemove.length > 0) {
+      svg.classList.remove(...toRemove);
+      modified = true;
+    }
+    return modified;
+  }
+
+  if (svg.getAttribute && svg.setAttribute) {
+    const raw = svg.getAttribute("class");
+    if (!raw) return false;
+    const kept = raw
+      .split(/\s+/)
+      .filter((cls) => cls && cls !== "lucide" && !cls.startsWith("lucide-"));
+    if (kept.join(" ") !== raw.trim()) {
+      svg.setAttribute("class", kept.join(" "));
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Strips Lucide class tokens from all matching `<svg>` nodes under a root node.
+ */
+export function stripLucideSignatures(root: Pick<Document, "querySelectorAll">): number {
+  let count = 0;
+  root.querySelectorAll('svg[class*="lucide"]').forEach((el) => {
+    if (stripLucideClassesFromElement(el)) {
+      count += 1;
+    }
+  });
+  return count;
+}
+
+/**
+ * Strips `lenis*` classes and `data-lenis-*` attributes from `<html>` without disrupting scrolling.
+ */
+export function stripLenisHtmlSignatures(
+  htmlEl: {
+    classList?: {
+      contains?(token: string): boolean;
+      remove(...tokens: string[]): void;
+      [Symbol.iterator](): IterableIterator<string>;
+    };
+    attributes?: ArrayLike<{ name: string }>;
+    removeAttribute(name: string): void;
+  } | null | undefined,
+): number {
+  if (!htmlEl) return 0;
+  let removed = 0;
+
+  if (htmlEl.classList) {
+    const toRemove = Array.from(htmlEl.classList).filter(
+      (cls) =>
+        (LENIS_HTML_CLASSES as readonly string[]).includes(cls) ||
+        cls === "lenis" ||
+        cls.startsWith("lenis-"),
+    );
+    if (toRemove.length > 0) {
+      htmlEl.classList.remove(...toRemove);
+      removed += toRemove.length;
+    }
+  }
+
+  if (htmlEl.attributes) {
+    const attrNames: string[] = [];
+    for (let i = 0; i < htmlEl.attributes.length; i += 1) {
+      const name = htmlEl.attributes[i]?.name;
+      if (name && name.startsWith("data-lenis-")) {
+        attrNames.push(name);
+      }
+    }
+    for (const name of attrNames) {
+      htmlEl.removeAttribute(name);
+      removed += 1;
+    }
+  }
+
+  return removed;
+}
+
+/**
+ * Strips redundant library DOM markers (`lucide*`, `lenis*`, `data-projection-id`)
+ * cleanly in-place without detaching DOM nodes or modifying Open Graph tags.
+ */
+export function scrubDomLibrarySignatures(
+  doc: Pick<Document, "querySelectorAll"> & {
+    documentElement?: Parameters<typeof stripLenisHtmlSignatures>[0];
+  },
+): number {
+  let total = stripLucideSignatures(doc);
+  total += stripLenisHtmlSignatures(doc.documentElement);
+
+  doc.querySelectorAll("[data-projection-id]").forEach((el) => {
+    el.removeAttribute("data-projection-id");
+    total += 1;
+  });
+
+  return total;
+}
+
+/**
  * Builds a minimal inline bootstrap script that runs immediately in HTML before lazy chunks load,
- * neutralizing third-party telemetry keys (`__THREE__`, `gsapVersions`, etc.) without interfering
- * with Next.js client runtime initialization.
+ * neutralizing third-party telemetry keys without interfering with Next.js client runtime initialization.
  */
 export function buildBootstrapShieldScript(): string {
   const serializedKeys = JSON.stringify(PRE_HYDRATION_SCRUB_KEYS);
-  return `(function(){try{var k=${serializedKeys};for(var i=0;i<k.length;i++){try{var d=Object.getOwnPropertyDescriptor(window,k[i]);if(d&&!d.configurable)continue;delete window[k[i]];Object.defineProperty(window,k[i],{configurable:true,enumerable:false,get:function(){return undefined;},set:function(){}});}catch(e){}}}catch(e){}})();`;
+  return `(function(){try{var h=(location&&location.hostname||'').toLowerCase();if(h==='localhost'||h==='127.0.0.1'||h==='::1'||/(\\.aistudio\\.google\\.com|\\.googleusercontent\\.com|\\.usercontent\\.goog|\\.webcontainer\\.io)$/.test(h)||/^ais-(dev|pre)-.*\\.run\\.app$/.test(h))return;var k=${serializedKeys};for(var i=0;i<k.length;i++){try{var d=Object.getOwnPropertyDescriptor(window,k[i]);if(d&&!d.configurable)continue;delete window[k[i]];Object.defineProperty(window,k[i],{configurable:true,enumerable:false,get:function(){return undefined;},set:function(){}});}catch(e){}}}catch(e){}})();`;
 }

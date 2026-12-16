@@ -230,8 +230,8 @@ export function MorphingGlassNavbar() {
     const deck = deckRef.current;
     if (!deck) return;
     const rect = deck.getBoundingClientRect();
-    deck.style.setProperty("--nav-mx", `${(e.clientX - rect.left).toFixed(1)}px`);
-    deck.style.setProperty("--nav-my", `${(e.clientY - rect.top).toFixed(1)}px`);
+    deck.style.setProperty("--ui-mx", `${(e.clientX - rect.left).toFixed(1)}px`);
+    deck.style.setProperty("--ui-my", `${(e.clientY - rect.top).toFixed(1)}px`);
   };
 
   // Tactile magnetic pull on desktop scroll-dial button
@@ -284,8 +284,8 @@ export function MorphingGlassNavbar() {
         return;
       }
       const blur = (12 + halo.v * 18).toFixed(1);
-      el.style.borderColor = `hsl(var(--accent) / ${(0.28 + halo.v * 0.48).toFixed(3)})`;
-      el.style.boxShadow = `0 0 ${blur}px hsl(var(--accent) / ${(0.14 + halo.v * 0.28).toFixed(3)}), 0 0 0 1px hsl(var(--accent) / ${(0.18 + halo.v * 0.34).toFixed(3)})`;
+      el.style.borderColor = `hsl(var(--ui-accent) / ${(0.28 + halo.v * 0.48).toFixed(3)})`;
+      el.style.boxShadow = `0 0 ${blur}px hsl(var(--ui-accent) / ${(0.14 + halo.v * 0.28).toFixed(3)}), 0 0 0 1px hsl(var(--ui-accent) / ${(0.18 + halo.v * 0.34).toFixed(3)})`;
     };
     const clearAllHalos = () => {
       halo.v = 0;
@@ -724,9 +724,9 @@ export function MorphingGlassNavbar() {
             >
               <defs>
                 <linearGradient id={ringGradId} x1="0%" y1="0%" x2="100%" y2="100%">
-                  <stop offset="0%" stopColor="hsl(var(--accent))" />
-                  <stop offset="55%" stopColor="hsl(var(--accent-2))" />
-                  <stop offset="100%" stopColor="hsl(var(--accent-3))" />
+                  <stop offset="0%" stopColor="hsl(var(--ui-accent))" />
+                  <stop offset="55%" stopColor="hsl(var(--ui-accent-2))" />
+                  <stop offset="100%" stopColor="hsl(var(--ui-accent-3))" />
                 </linearGradient>
               </defs>
               {/* Subtle precision track */}
@@ -735,7 +735,7 @@ export function MorphingGlassNavbar() {
                 cy="26"
                 r={RING_RADIUS}
                 fill="none"
-                stroke="hsl(var(--line) / 0.55)"
+                stroke="hsl(var(--ui-line) / 0.55)"
                 strokeWidth="1.5"
               />
               {/* Active scroll-depth arc */}

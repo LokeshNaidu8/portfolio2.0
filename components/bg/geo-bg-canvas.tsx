@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import gsap from "gsap";
 import { usePalette } from "@/components/theme/theme-context";
+import { useStyleProtection } from "@/components/StyleProtectionProvider";
 import {
   buildConstellation,
   buildIsometricMesh,
@@ -82,29 +83,27 @@ function readCanvasPalette(mode: "light" | "dark"): CanvasPalette {
   const styles = getComputedStyle(document.documentElement);
   return {
     accents: [
-      hslTokenToRgb(styles.getPropertyValue("--accent"), { r: 34, g: 211, b: 238 }),
-      hslTokenToRgb(styles.getPropertyValue("--accent-2"), { r: 245, g: 158, b: 11 }),
-      hslTokenToRgb(styles.getPropertyValue("--accent-3"), { r: 217, g: 70, b: 239 }),
+      hslTokenToRgb(styles.getPropertyValue("--ui-accent"), { r: 34, g: 211, b: 238 }),
+      hslTokenToRgb(styles.getPropertyValue("--ui-accent-2"), { r: 245, g: 158, b: 11 }),
+      hslTokenToRgb(styles.getPropertyValue("--ui-accent-3"), { r: 217, g: 70, b: 239 }),
     ],
-    line: hslTokenToRgb(styles.getPropertyValue("--line"), { r: 64, g: 72, b: 92 }),
-    ink: hslTokenToRgb(styles.getPropertyValue("--ink"), { r: 242, g: 245, b: 249 }),
+    line: hslTokenToRgb(styles.getPropertyValue("--ui-line"), { r: 64, g: 72, b: 92 }),
+    ink: hslTokenToRgb(styles.getPropertyValue("--ui-ink"), { r: 242, g: 245, b: 249 }),
     isDark: mode === "dark",
   };
 }
 
 /**
  * Single persistent full-viewport interactive geometric background canvas.
- *
- * Mounted outside the page-transition container so it stays alive across every
- * Barba/route transition with zero re-initialization:
- * - DPR capped at 2
- * - Precomputed geometry rebuilt only on debounced resize (150ms) or preset switch
- * - Pointer & scroll velocity smoothed via gsap.quickTo()
- * - Passive mobile touch spotlight + 8-point swipe trail + 0.72s ease-out fade in refs
- * - Layered alpha strokes instead of shadowBlur for sustained 60fps performance
- * - Pauses requestAnimationFrame when overlay === "none", tab is hidden, or reduced-motion
+ * Skips mounting for headless/automated browser sessions detected by StyleProtectionProvider.
  */
 export function GeoBgCanvas() {
+  const { isAutomated, ready } = useStyleProtection();
+  if (!ready || isAutomated) return null;
+  return <GeoBgCanvasEngine />;
+}
+
+function GeoBgCanvasEngine() {
   const { overlay, mode, studioThemeId, paletteRevision, hapticsEnabled } = usePalette();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [renderState, setRenderState] = useState<"active" | "paused" | "static">("active");
