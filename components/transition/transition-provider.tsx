@@ -15,10 +15,15 @@ import { NAV } from "@/lib/site";
 import { scrollToTopImmediate } from "@/lib/scroll-bus";
 import {
   INITIAL_TRANSITION_STATE,
+  PAGE_TRANSITION_END_EVENT,
+  PAGE_TRANSITION_START_EVENT,
+  beginPopstateTransition,
   beginTransition,
   completeCover,
   completeReveal,
   handlePathnameCommitted,
+  isPhaseTransitioning,
+  normalizeRoutePath,
   type TransitionState,
 } from "@/lib/transition-state";
 
@@ -30,23 +35,28 @@ if (typeof window !== "undefined") {
  * Barba.js-architecture page transition engine for Next.js App Router.
  *
  * Strictly synchronized sequence with zero memory leaks:
- * 1. beforeLeave: dispatches `barba:beforeLeave`, sweeps a 6-column staggered curtain
- *    colored by the active theme, and clears leaving GSAP tweens.
- * 2. afterLeave (100% covered): kills all active ScrollTrigger instances cleanly,
- *    commits `router.push(href)`, and HOLDS the curtain closed until Next.js commits
- *    the new pathname AND paints 2 animation frames.
+ * 1. Transition Start: exposes `isTransitioning = true` and synchronously dispatches
+ *    `page-transition:start` so overlays/pill idle timers halt immediately.
+ * 2. beforeLeave / afterLeave: sweeps a 6-column staggered curtain (z-[9995]) strictly
+ *    above navbar & roaming portal, clears leaving GSAP/ScrollTrigger instances, pushes route,
+ *    and HOLDS closed until Next.js commits the new pathname AND paints 2 frames.
  * 3. afterEnter: resets scroll to top, calls `ScrollTrigger.refresh()`, dispatches
- *    `barba:afterEnter`, and lifts the curtain panels while `#geo-bg-canvas` remains
- *    persistently mounted outside `[data-barba="container"]`.
+ *    `barba:afterEnter`, lifts the curtain panels, and only AFTER exit completes sets
+ *    `isTransitioning = false` + dispatches `page-transition:end`.
  */
 
-type Ctx = { navigate: (href: string) => void; busy: boolean };
+type Ctx = { navigate: (href: string) => void; busy: boolean; isTransitioning: boolean };
 
-const TransitionCtx = createContext<Ctx>({ navigate: () => {}, busy: false });
+const TransitionCtx = createContext<Ctx>({
+  navigate: () => {},
+  busy: false,
+  isTransitioning: false,
+});
 export const useTransitionRouter = () => useContext(TransitionCtx);
 
 const PANEL_COUNT = 6;
 const EMERGENCY_FAILSAFE_MS = 12000;
+const POPSTATE_FAILSAFE_MS = 3500;
 
 const reduced = () =>
   typeof window !== "undefined" &&
@@ -77,6 +87,14 @@ function panelBackground(index: number): string {
   return `linear-gradient(180deg, hsl(var(--ui-accent-2)) 0%, color-mix(in srgb, hsl(var(--ui-accent-2)) 45%, hsl(var(--ui-accent-3))) 100%)`;
 }
 
+function dispatchTransitionEvent(
+  eventName: typeof PAGE_TRANSITION_START_EVENT | typeof PAGE_TRANSITION_END_EVENT,
+  detail: Record<string, unknown>,
+) {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(eventName, { detail }));
+}
+
 export function TransitionProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -88,11 +106,13 @@ export function TransitionProvider({ children }: { children: React.ReactNode }) 
   pathnameRef.current = pathname;
 
   const failsafeTimer = useRef<number | null>(null);
+  const popstateFailsafeTimer = useRef<number | null>(null);
   const rafPairRef = useRef<[number, number]>([0, 0]);
 
   const [labelText, setLabelText] = useState("");
-  const [busy, setBusy] = useState(false);
   const [phase, setPhase] = useState<TransitionState["phase"]>("idle");
+  const isTransitioning = isPhaseTransitioning(phase);
+  const busy = isTransitioning;
 
   const panels = () =>
     gsap.utils.toArray<HTMLElement>("[data-panel]", curtain.current ?? undefined);
@@ -101,6 +121,10 @@ export function TransitionProvider({ children }: { children: React.ReactNode }) 
     if (failsafeTimer.current) {
       window.clearTimeout(failsafeTimer.current);
       failsafeTimer.current = null;
+    }
+    if (popstateFailsafeTimer.current) {
+      window.clearTimeout(popstateFailsafeTimer.current);
+      popstateFailsafeTimer.current = null;
     }
     if (rafPairRef.current[0]) {
       window.cancelAnimationFrame(rafPairRef.current[0]);
@@ -123,6 +147,21 @@ export function TransitionProvider({ children }: { children: React.ReactNode }) 
     }
   }, []);
 
+  const finishPopstateTransition = useCallback(() => {
+    clearTimers();
+    rafPairRef.current[0] = window.requestAnimationFrame(() => {
+      rafPairRef.current[1] = window.requestAnimationFrame(() => {
+        ScrollTrigger.refresh();
+        stateRef.current = completeReveal();
+        setPhase("idle");
+        dispatchTransitionEvent(PAGE_TRANSITION_END_EVENT, {
+          path: normalizeRoutePath(pathnameRef.current),
+          trigger: "popstate",
+        });
+      });
+    });
+  }, [clearTimers]);
+
   useEffect(() => {
     gsap.set(panels(), { scaleY: 0, transformOrigin: "bottom" });
     gsap.set(curtain.current, { pointerEvents: "none" });
@@ -133,11 +172,39 @@ export function TransitionProvider({ children }: { children: React.ReactNode }) 
       });
     }, 600);
 
+    // Capture browser back/forward navigation BEFORE Next.js updates the pathname
+    const onPopState = () => {
+      const next = beginPopstateTransition(
+        stateRef.current,
+        pathnameRef.current,
+        window.location.pathname,
+      );
+      if (!next) return;
+
+      clearTimers();
+      stateRef.current = next;
+      setPhase(next.phase);
+      dispatchTransitionEvent(PAGE_TRANSITION_START_EVENT, {
+        from: next.originPath,
+        to: next.targetPath,
+        trigger: "popstate",
+      });
+
+      popstateFailsafeTimer.current = window.setTimeout(() => {
+        if (stateRef.current.phase === "popstate") {
+          finishPopstateTransition();
+        }
+      }, POPSTATE_FAILSAFE_MS);
+    };
+
+    window.addEventListener("popstate", onPopState, { capture: true });
+
     return () => {
       window.clearTimeout(prefetchTimer);
+      window.removeEventListener("popstate", onPopState, { capture: true });
       clearTimers();
     };
-  }, [clearTimers, router]);
+  }, [clearTimers, finishPopstateTransition, router]);
 
   const cover = useCallback(
     () =>
@@ -191,8 +258,11 @@ export function TransitionProvider({ children }: { children: React.ReactNode }) 
               gsap.set(curtain.current, { pointerEvents: "none" });
               stateRef.current = completeReveal();
               setPhase("idle");
-              setBusy(false);
               ScrollTrigger.refresh();
+              dispatchTransitionEvent(PAGE_TRANSITION_END_EVENT, {
+                path: normalizeRoutePath(pathnameRef.current),
+                trigger: "navigate",
+              });
             },
           })
           .to(label.current, { opacity: 0, yPercent: -24, duration: 0.16, ease: "power2.in" }, 0)
@@ -212,22 +282,29 @@ export function TransitionProvider({ children }: { children: React.ReactNode }) 
     stateRef.current = result.state;
     if (result.action === "reveal") {
       reveal();
+    } else if (result.action === "finish-popstate") {
+      finishPopstateTransition();
     } else {
-      // Direct browser back/forward navigation: refresh ScrollTrigger cleanly
+      // Direct non-curtain route refresh: refresh ScrollTrigger cleanly
       const id = window.requestAnimationFrame(() => ScrollTrigger.refresh());
       return () => window.cancelAnimationFrame(id);
     }
-  }, [pathname, reveal]);
+  }, [finishPopstateTransition, pathname, reveal]);
 
   const navigate = useCallback(
     (href: string) => {
       const next = beginTransition(stateRef.current, pathnameRef.current, href);
       if (!next) return;
 
+      clearTimers();
       stateRef.current = next;
       setPhase(next.phase);
-      setBusy(true);
       setLabelText(labelFor(href));
+      dispatchTransitionEvent(PAGE_TRANSITION_START_EVENT, {
+        from: next.originPath,
+        to: next.targetPath,
+        trigger: "navigate",
+      });
 
       router.prefetch(href);
 
@@ -257,20 +334,21 @@ export function TransitionProvider({ children }: { children: React.ReactNode }) 
         }
       });
     },
-    [cleanupLeavingPage, cover, reveal, router],
+    [cleanupLeavingPage, clearTimers, cover, reveal, router],
   );
 
   return (
-    <TransitionCtx.Provider value={{ navigate, busy }}>
+    <TransitionCtx.Provider value={{ navigate, busy, isTransitioning }}>
       {children}
 
       <div
         ref={curtain}
         data-testid="route-curtain"
         data-busy={busy ? "true" : "false"}
+        data-transitioning={isTransitioning ? "true" : "false"}
         data-phase={phase}
         aria-hidden
-        className="pointer-events-none fixed inset-0 z-[90] overflow-hidden"
+        className="pointer-events-none fixed inset-0 z-[9995] overflow-hidden"
       >
         {Array.from({ length: PANEL_COUNT }).map((_, i) => (
           <div

@@ -12,9 +12,9 @@ export interface IdleRoamPortalProps {
 }
 
 /**
- * Full-screen fixed overlay container (`inset: 0; overflow: hidden; z-index: 9990`)
- * hosting the GPU-accelerated roaming "Lokesh Naidu." pill clone with zero layout
- * shift and zero scrollbars.
+ * Full-screen fixed overlay container (`inset: 0; overflow: hidden; z-index: 70`)
+ * hosting the GPU-accelerated roaming "Lokesh Naidu." pill clone cleanly above the
+ * navbar (z-50) yet strictly below modals (z-80..100) and the page transition curtain (z-9995).
  */
 export function IdleRoamPortal({
   roamClone,
@@ -32,7 +32,7 @@ export function IdleRoamPortal({
         inset: 0,
         overflow: "hidden",
         pointerEvents: "none",
-        zIndex: 9990,
+        zIndex: 70,
       }}
     >
       <button

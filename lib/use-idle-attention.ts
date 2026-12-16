@@ -20,6 +20,10 @@ import {
   type Offset2D,
   type PillRectLike,
 } from "@/lib/idle-attention";
+import {
+  PAGE_TRANSITION_END_EVENT,
+  PAGE_TRANSITION_START_EVENT,
+} from "@/lib/transition-state";
 
 export interface RippleBurstState {
   id: number;
@@ -37,8 +41,10 @@ export interface RoamCloneState {
 }
 
 export interface UseIdleAttentionOptions {
-  /** Active only on the Home page when navbar menu is closed */
+  /** Active only when navbar menu is closed and eligible */
   enabled: boolean;
+  /** True while a route transition or popstate navigation is active */
+  transitioning?: boolean;
   /** Ref to the "Lokesh Naidu." navbar pill element */
   targetRef: React.RefObject<HTMLElement | null>;
   /** Fires the background geometric overlay diagonal wave from the given viewport coordinates */
@@ -162,9 +168,11 @@ function clearPillInlineStyles(el: HTMLElement | null): void {
  */
 export function useIdleAttention({
   enabled,
+  transitioning = false,
   targetRef,
   onTriggerWave,
 }: UseIdleAttentionOptions): UseIdleAttentionReturn {
+  const effectiveEnabled = enabled && !transitioning;
   const [activeMove, setActiveMove] = useState<IdleMoveId>("none");
   const [activeInnerPlay, setActiveInnerPlay] = useState<InnerTextPlayId>("none");
   const [rippleBurst, setRippleBurst] = useState<RippleBurstState | null>(null);
@@ -172,7 +180,8 @@ export function useIdleAttention({
 
   const roamCloneRef = useRef<HTMLButtonElement | null>(null);
   const onTriggerWaveRef = useRef(onTriggerWave);
-  const enabledRef = useRef(enabled);
+  const enabledRef = useRef(effectiveEnabled);
+  const isTransitioningRef = useRef(transitioning);
   const reducedMotionRef = useRef(false);
 
   // Choreography & timing refs (zero per-frame React re-renders)
@@ -221,8 +230,9 @@ export function useIdleAttention({
   }, [onTriggerWave]);
 
   useEffect(() => {
-    enabledRef.current = enabled;
-  }, [enabled]);
+    enabledRef.current = effectiveEnabled;
+    isTransitioningRef.current = transitioning;
+  }, [effectiveEnabled, transitioning]);
 
   const nextAccentColor = useCallback(() => {
     const color =
@@ -270,7 +280,7 @@ export function useIdleAttention({
    */
   const playInnerTextChoreography = useCallback(
     (hostEl: HTMLElement | null, preferredPlay?: InnerTextPlayId) => {
-      if (!hostEl || !enabledRef.current || reducedMotionRef.current) return;
+      if (!hostEl || !enabledRef.current || isTransitioningRef.current || reducedMotionRef.current) return;
       const { chars, iDot, period } = getInnerGlyphNodes(hostEl);
       if (chars.length === 0) return;
 
@@ -480,6 +490,7 @@ export function useIdleAttention({
 
   const ensureRoamCloneMounted = useCallback(
     (onReady: (cloneEl: HTMLButtonElement, origin: PillRectLike) => void) => {
+      if (!enabledRef.current || isTransitioningRef.current) return;
       if (isRoamingRef.current && roamCloneRef.current && roamOriginRef.current) {
         onReady(roamCloneRef.current, roamOriginRef.current);
         return;
@@ -490,7 +501,13 @@ export function useIdleAttention({
       roamOffsetRef.current = { dx: 0, dy: 0 };
       isRoamingRef.current = true;
       pendingRoamActionRef.current = () => {
-        if (roamCloneRef.current && roamOriginRef.current && isRoamingRef.current) {
+        if (
+          roamCloneRef.current &&
+          roamOriginRef.current &&
+          isRoamingRef.current &&
+          enabledRef.current &&
+          !isTransitioningRef.current
+        ) {
           onReady(roamCloneRef.current, roamOriginRef.current);
         }
       };
@@ -513,7 +530,7 @@ export function useIdleAttention({
     pendingRoamActionRef.current = null;
     cloneMountRafRef.current = window.requestAnimationFrame(() => {
       cloneMountRafRef.current = null;
-      if (!enabledRef.current || !isRoamingRef.current) return;
+      if (!enabledRef.current || isTransitioningRef.current || !isRoamingRef.current) return;
       action();
     });
     return () => {
@@ -559,7 +576,7 @@ export function useIdleAttention({
   const runMove = useCallback(
     (move: IdleMoveId) => {
       const target = targetRef.current;
-      if (!target || !enabledRef.current) return;
+      if (!target || !enabledRef.current || isTransitioningRef.current) return;
 
       lastMoveRef.current = move;
       if (move !== "opening-nudge" && move !== "reduced-shimmer") {
@@ -575,7 +592,11 @@ export function useIdleAttention({
           clearPillInlineStyles(target);
         }
         setActiveMove("none");
-        if (enabledRef.current && document.visibilityState === "visible") {
+        if (
+          enabledRef.current &&
+          !isTransitioningRef.current &&
+          document.visibilityState === "visible"
+        ) {
           scheduleNextCycleRef.current(computeCalmPauseMs());
         }
       };
@@ -1038,10 +1059,18 @@ export function useIdleAttention({
     (delayMs: number) => {
       if (timerIdRef.current !== null) {
         window.clearTimeout(timerIdRef.current);
+        timerIdRef.current = null;
+      }
+      if (!enabledRef.current || isTransitioningRef.current) {
+        return;
       }
       timerIdRef.current = window.setTimeout(() => {
         timerIdRef.current = null;
-        if (!enabledRef.current || document.visibilityState !== "visible") {
+        if (
+          !enabledRef.current ||
+          isTransitioningRef.current ||
+          document.visibilityState !== "visible"
+        ) {
           return;
         }
         if (isReturningRef.current || activeTimelineRef.current) {
@@ -1072,8 +1101,12 @@ export function useIdleAttention({
    * Immediately kills active pill & inner-text timelines, glides everything smoothly
    * back to top-left navbar home (0.28s–0.30s, power3.out), and cleanly re-arms the 3s
    * static detector so animations ALWAYS resume whenever the user goes static again.
+   * Completely disabled while a page transition is active.
    */
   const interrupt = useCallback(() => {
+    if (!enabledRef.current || isTransitioningRef.current) {
+      return;
+    }
     lastActivityAtRef.current = performance.now();
     clearPendingTimers();
 
@@ -1083,6 +1116,7 @@ export function useIdleAttention({
       recentHistoryRef.current = [];
       if (
         enabledRef.current &&
+        !isTransitioningRef.current &&
         typeof document !== "undefined" &&
         document.visibilityState === "visible"
       ) {
@@ -1223,11 +1257,42 @@ export function useIdleAttention({
     return () => mq.removeEventListener("change", sync);
   }, []);
 
+  // Synchronous page-transition guard: halt & hide silently the instant a route transition begins
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    const onTransitionStart = () => {
+      isTransitioningRef.current = true;
+      enabledRef.current = false;
+      hardResetImmediate();
+    };
+
+    const onTransitionEnd = () => {
+      isTransitioningRef.current = false;
+      hasCompletedOpeningRef.current = false;
+      lastMoveRef.current = "none";
+      recentHistoryRef.current = [];
+      lastActivityAtRef.current = performance.now();
+      // If `effectiveEnabled` was already true (caller didn't pass `transitioning`), re-arm fresh here;
+      // otherwise the `[effectiveEnabled]` effect below starts the fresh 3s timer cleanly on commit.
+      if (enabledRef.current && document.visibilityState === "visible") {
+        scheduleNextCycleRef.current(IDLE_START_MS);
+      }
+    };
+
+    window.addEventListener(PAGE_TRANSITION_START_EVENT, onTransitionStart);
+    window.addEventListener(PAGE_TRANSITION_END_EVENT, onTransitionEnd);
+    return () => {
+      window.removeEventListener(PAGE_TRANSITION_START_EVENT, onTransitionStart);
+      window.removeEventListener(PAGE_TRANSITION_END_EVENT, onTransitionEnd);
+    };
+  }, [hardResetImmediate]);
+
   // Main lifecycle: noise-filtered cross-device activity listeners + static watchdog + tab visibility
   useEffect(() => {
     if (typeof window === "undefined") return;
 
-    if (!enabled) {
+    if (!effectiveEnabled) {
       hardResetImmediate();
       return;
     }
@@ -1273,7 +1338,7 @@ export function useIdleAttention({
     const onVisibilityChange = () => {
       if (document.visibilityState !== "visible") {
         hardResetImmediate();
-      } else if (enabledRef.current) {
+      } else if (enabledRef.current && !isTransitioningRef.current) {
         lastActivityAtRef.current = performance.now();
         lastScrollYRef.current = window.scrollY;
         hasCompletedOpeningRef.current = false;
@@ -1287,6 +1352,7 @@ export function useIdleAttention({
     const watchdogId = window.setInterval(() => {
       if (
         !enabledRef.current ||
+        isTransitioningRef.current ||
         document.visibilityState !== "visible" ||
         timerIdRef.current !== null ||
         activeTimelineRef.current !== null ||
@@ -1336,7 +1402,7 @@ export function useIdleAttention({
       document.removeEventListener("visibilitychange", onVisibilityChange);
       hardResetImmediate();
     };
-  }, [enabled, hardResetImmediate, interrupt, measureAndCacheOrigin, scheduleNextCycle]);
+  }, [effectiveEnabled, hardResetImmediate, interrupt, measureAndCacheOrigin, scheduleNextCycle]);
 
   return {
     activeMove,

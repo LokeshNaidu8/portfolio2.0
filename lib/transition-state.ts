@@ -9,7 +9,15 @@
  *    early while the old page is still rendered).
  */
 
-export type TransitionPhase = "idle" | "covering" | "waiting-for-route" | "revealing";
+export type TransitionPhase =
+  | "idle"
+  | "covering"
+  | "waiting-for-route"
+  | "revealing"
+  | "popstate";
+
+export const PAGE_TRANSITION_START_EVENT = "page-transition:start";
+export const PAGE_TRANSITION_END_EVENT = "page-transition:end";
 
 export interface TransitionState {
   phase: TransitionPhase;
@@ -22,6 +30,10 @@ export const INITIAL_TRANSITION_STATE: TransitionState = {
   originPath: null,
   targetPath: null,
 };
+
+export function isPhaseTransitioning(phase: TransitionPhase): boolean {
+  return phase !== "idle";
+}
 
 export function normalizeRoutePath(href: string): string {
   const withoutHash = href.split("#")[0] ?? "/";
@@ -44,6 +56,23 @@ export function beginTransition(
 
   return {
     phase: "covering",
+    originPath,
+    targetPath,
+  };
+}
+
+export function beginPopstateTransition(
+  state: TransitionState,
+  currentPathname: string,
+  nextBrowserPathname: string,
+): TransitionState | null {
+  if (state.phase !== "idle") return null;
+  const originPath = normalizeRoutePath(currentPathname);
+  const targetPath = normalizeRoutePath(nextBrowserPathname);
+  if (originPath === targetPath) return null;
+
+  return {
+    phase: "popstate",
     originPath,
     targetPath,
   };
@@ -72,11 +101,22 @@ export function completeCover(
 export function handlePathnameCommitted(
   state: TransitionState,
   newPathname: string,
-): { state: TransitionState; action: "reveal" | "none" } {
+): { state: TransitionState; action: "reveal" | "finish-popstate" | "none" } {
+  const normalizedNew = normalizeRoutePath(newPathname);
+
+  if (state.phase === "popstate") {
+    if (state.originPath !== null && normalizedNew !== state.originPath) {
+      return {
+        state,
+        action: "finish-popstate",
+      };
+    }
+    return { state, action: "none" };
+  }
+
   if (state.phase !== "waiting-for-route") {
     return { state, action: "none" };
   }
-  const normalizedNew = normalizeRoutePath(newPathname);
   if (state.originPath !== null && normalizedNew !== state.originPath) {
     return {
       state: { ...state, phase: "revealing" },

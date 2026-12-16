@@ -25,6 +25,7 @@ import {
   subscribeWaveMilestones,
   WAVE_OPENING_PULSE_MS,
 } from "@/lib/wave-haptics";
+import { PAGE_TRANSITION_START_EVENT } from "@/lib/transition-state";
 import { useIdleAttention } from "@/lib/use-idle-attention";
 
 const RING_RADIUS = 23;
@@ -45,7 +46,9 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
  */
 export function MorphingGlassNavbar() {
   const pathname = usePathname();
-  const { navigate } = useTransitionRouter();
+  const { navigate, isTransitioning } = useTransitionRouter();
+  const isTransitioningRef = useRef(isTransitioning);
+  isTransitioningRef.current = isTransitioning;
   const { triggerOverlayWave, mode, toggleMode, mounted, hapticsEnabled } = usePalette();
   const ringGradId = useId();
 
@@ -85,6 +88,7 @@ export function MorphingGlassNavbar() {
     interrupt,
   } = useIdleAttention({
     enabled: !isOpen,
+    transitioning: isTransitioning,
     targetRef: brandRef,
     onTriggerWave: triggerOverlayWave,
   });
@@ -154,11 +158,13 @@ export function MorphingGlassNavbar() {
     return () => mq.removeEventListener("change", sync);
   }, []);
 
-  // Close menu, clear hover preview, and reset idle timer cleanly after route commit
+  // Close menu and clear hover preview on route change; only interrupt outside active page transitions
   useEffect(() => {
     setIsOpen(false);
     setHoveredHref(null);
-    interrupt();
+    if (!isTransitioningRef.current) {
+      interrupt();
+    }
   }, [interrupt, pathname]);
 
   // Passive scroll listener: updates SVG scroll ring via direct DOM ref + evaluates auto-open/tuck
@@ -338,7 +344,20 @@ export function MorphingGlassNavbar() {
       applyHalo(roamCloneRef.current);
     };
 
+    const onTransitionStart = () => {
+      gsap.killTweensOf(halo);
+      clearAllHalos();
+      brandPulseRef.current?.kill();
+      brandPulseRef.current = null;
+      if (brandRef.current) {
+        gsap.killTweensOf(brandRef.current);
+        gsap.set(brandRef.current, { clearProps: "transform,borderColor" });
+      }
+    };
+    window.addEventListener(PAGE_TRANSITION_START_EVENT, onTransitionStart);
+
     const unsub = subscribeWaveMilestones((ev) => {
+      if (isTransitioningRef.current) return;
       const target = roamCloneRef.current ?? brandRef.current;
       if (!target) return;
       gsap.killTweensOf(halo);
@@ -386,6 +405,7 @@ export function MorphingGlassNavbar() {
     });
 
     return () => {
+      window.removeEventListener(PAGE_TRANSITION_START_EVENT, onTransitionStart);
       unsub();
       gsap.killTweensOf(halo);
       clearAllHalos();
@@ -411,6 +431,7 @@ export function MorphingGlassNavbar() {
   const handleBrandClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
     e.preventDefault();
+    if (isTransitioningRef.current) return;
 
     triggerManualWaveFeedback();
     setIsOpen(false);
@@ -854,6 +875,7 @@ export function MorphingGlassNavbar() {
         roamCloneRef={roamCloneRef}
         rippleBurst={rippleBurst}
         onCloneActivate={(origin) => {
+          if (isTransitioningRef.current) return;
           triggerManualWaveFeedback();
           onBrandActivated();
           triggerOverlayWave({ ...origin, source: "manual" });
