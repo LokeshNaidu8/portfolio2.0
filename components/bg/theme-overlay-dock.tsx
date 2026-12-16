@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Compass, Grid3X3, Hexagon, Layers, Share2, SlidersHorizontal, X } from "lucide-react";
 import { usePalette } from "@/components/theme/theme-context";
 import { GEO_OVERLAYS, type GeoOverlayId } from "@/lib/geo-overlay";
+import { triggerHaptic } from "@/lib/haptics";
 import { STUDIO_THEMES } from "@/lib/palette";
 
 const OVERLAY_ICON: Record<GeoOverlayId, React.ComponentType<{ className?: string }>> = {
@@ -27,6 +28,8 @@ export function ThemeOverlayDock() {
     setOverlay,
     customCursorEnabled,
     setCustomCursorEnabled,
+    hapticsEnabled,
+    setHapticsEnabled,
     mounted,
   } = usePalette();
   const [open, setOpen] = useState(false);
@@ -74,9 +77,12 @@ export function ThemeOverlayDock() {
             </div>
             <button
               type="button"
-              onClick={() => setOpen(false)}
+              onClick={() => {
+                triggerHaptic("micro");
+                setOpen(false);
+              }}
               aria-label="Close surface controls"
-              className="flex h-7 w-7 items-center justify-center rounded-lg border border-line/80 text-muted transition-colors hover:border-accent hover:text-ink"
+              className="tactile-press flex h-7 w-7 items-center justify-center rounded-lg border border-line/80 text-muted transition-colors hover:border-accent hover:text-ink"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -96,8 +102,11 @@ export function ThemeOverlayDock() {
                     type="button"
                     data-testid={`studio-theme-${theme.id}`}
                     aria-pressed={active}
-                    onClick={() => setStudioTheme(theme.id)}
-                    className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-colors ${
+                    onClick={() => {
+                      triggerHaptic("micro");
+                      setStudioTheme(theme.id);
+                    }}
+                    className={`tactile-press flex items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-colors ${
                       active
                         ? "border-accent bg-accent/14 text-ink"
                         : "border-line/80 bg-bg/50 text-muted hover:border-ink/35 hover:text-ink"
@@ -135,8 +144,11 @@ export function ThemeOverlayDock() {
                     type="button"
                     data-testid={`overlay-preset-${preset.id}`}
                     aria-pressed={active}
-                    onClick={() => setOverlay(preset.id)}
-                    className={`flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors ${
+                    onClick={() => {
+                      triggerHaptic("micro");
+                      setOverlay(preset.id);
+                    }}
+                    className={`tactile-press flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors ${
                       active
                         ? "border-accent bg-accent/14 text-ink"
                         : "border-transparent bg-bg/40 text-muted hover:border-line hover:text-ink"
@@ -161,31 +173,68 @@ export function ThemeOverlayDock() {
             </div>
           </div>
 
-          {/* Custom Cursor Accessibility & Preference Toggle */}
-          <div className="flex items-center justify-between gap-3 border-t border-line/80 pt-3">
-            <div className="min-w-0">
-              <span className="block text-xs font-medium text-ink">Custom Cursor</span>
-              <span className="block text-[10px] text-muted">Glass aura &amp; spotlight lens</span>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={customCursorEnabled}
-              aria-label="Toggle custom cursor"
-              data-testid="custom-cursor-toggle"
-              onClick={() => setCustomCursorEnabled(!customCursorEnabled)}
-              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
-                customCursorEnabled
-                  ? "border-accent bg-accent"
-                  : "border-line bg-bg/80"
-              }`}
-            >
-              <span
-                className={`inline-block h-4 w-4 rounded-full bg-surface shadow-sm transition-transform duration-200 ${
-                  customCursorEnabled ? "translate-x-[22px]" : "translate-x-[3px]"
+          {/* Custom Cursor & Haptic Feedback Accessibility Toggles */}
+          <div className="space-y-3 border-t border-line/80 pt-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <span className="block text-xs font-medium text-ink">Custom Cursor</span>
+                <span className="block text-[10px] text-muted">Glass aura &amp; spotlight lens</span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={customCursorEnabled}
+                aria-label="Toggle custom cursor"
+                data-testid="custom-cursor-toggle"
+                onClick={() => {
+                  triggerHaptic("micro");
+                  setCustomCursorEnabled(!customCursorEnabled);
+                }}
+                className={`tactile-press relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                  customCursorEnabled
+                    ? "border-accent bg-accent"
+                    : "border-line bg-bg/80"
                 }`}
-              />
-            </button>
+              >
+                <span
+                  className={`inline-block h-4 w-4 rounded-full bg-surface shadow-sm transition-transform duration-200 ${
+                    customCursorEnabled ? "translate-x-[22px]" : "translate-x-[3px]"
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <span className="block text-xs font-medium text-ink">Haptic Feedback</span>
+                <span className="block text-[10px] text-muted">Tactile vibrations on taps &amp; waves</span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={hapticsEnabled}
+                aria-label="Toggle haptic feedback"
+                data-testid="haptics-toggle"
+                onClick={() => {
+                  const next = !hapticsEnabled;
+                  setHapticsEnabled(next);
+                  if (next) {
+                    triggerHaptic("micro", { enabled: true });
+                  }
+                }}
+                className={`tactile-press relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                  hapticsEnabled
+                    ? "border-accent bg-accent"
+                    : "border-line bg-bg/80"
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 rounded-full bg-surface shadow-sm transition-transform duration-200 ${
+                    hapticsEnabled ? "translate-x-[22px]" : "translate-x-[3px]"
+                  }`}
+                />
+              </button>
+            </div>
           </div>
         </section>
       )}
@@ -195,8 +244,11 @@ export function ThemeOverlayDock() {
         data-testid="theme-overlay-dock-trigger"
         aria-expanded={open}
         aria-label={open ? "Close theme and overlay controls" : "Open theme and overlay controls"}
-        onClick={() => setOpen((prev) => !prev)}
-        className="glass-nav group flex h-11 items-center gap-2 rounded-full px-3.5 text-xs font-medium text-ink transition-transform hover:scale-[1.03] active:scale-[0.98]"
+        onClick={() => {
+          triggerHaptic("micro");
+          setOpen((prev) => !prev);
+        }}
+        className="tactile-press glass-nav group flex h-11 items-center gap-2 rounded-full px-3.5 text-xs font-medium text-ink transition-transform hover:scale-[1.03]"
       >
         <SlidersHorizontal className="h-3.5 w-3.5 text-accent" />
         <span className="whitespace-nowrap font-mono text-[11px]">

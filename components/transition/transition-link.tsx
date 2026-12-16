@@ -3,16 +3,21 @@
 import { forwardRef, type AnchorHTMLAttributes } from "react";
 import { useRouter } from "next/navigation";
 import { useTransitionRouter } from "@/components/transition/transition-provider";
+import { triggerHaptic, type HapticPattern } from "@/lib/haptics";
 
-type Props = AnchorHTMLAttributes<HTMLAnchorElement> & { href: string };
+type Props = AnchorHTMLAttributes<HTMLAnchorElement> & {
+  href: string;
+  hapticPattern?: HapticPattern | false;
+};
 
 /**
  * Drop-in replacement for next/link. Keeps a real href for accessibility,
  * middle-click and crawlers, prefetches on hover/focus, forwards refs cleanly,
- * and hands normal clicks to the synchronized Barba.js curtain timeline.
+ * fires synchronous tactile haptic feedback, and hands normal clicks to the
+ * synchronized Barba.js curtain timeline.
  */
 export const TransitionLink = forwardRef<HTMLAnchorElement, Props>(function TransitionLink(
-  { href, children, onClick, onMouseEnter, onFocus, ...rest },
+  { href, children, onClick, onMouseEnter, onFocus, hapticPattern = "nav", ...rest },
   ref,
 ) {
   const { navigate } = useTransitionRouter();
@@ -33,6 +38,9 @@ export const TransitionLink = forwardRef<HTMLAnchorElement, Props>(function Tran
       onClick={(e) => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
         e.preventDefault();
+        if (hapticPattern !== false) {
+          triggerHaptic(hapticPattern);
+        }
         onClick?.(e);
         navigate(href);
       }}

@@ -58,7 +58,7 @@ export function IdleRoamPortal({
           willChange: "transform, opacity",
           pointerEvents: "auto",
         }}
-        className="glass-nav group flex cursor-pointer items-center justify-center rounded-full font-display text-base font-bold tracking-tight text-ink whitespace-nowrap sm:text-lg"
+        className="tactile-press glass-nav group flex cursor-pointer items-center justify-center rounded-full font-display text-base font-bold tracking-tight text-ink whitespace-nowrap sm:text-lg"
       >
         {rippleBurst && rippleBurst.target === "roam" && (
           <span

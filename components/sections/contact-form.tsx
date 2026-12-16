@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { triggerHaptic } from "@/lib/haptics";
 import { SITE } from "@/lib/site";
 
 const field =
@@ -20,9 +21,13 @@ export function ContactForm() {
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!ready) return;
+    if (!ready) {
+      triggerHaptic("error");
+      return;
+    }
+    triggerHaptic("success");
     const subject = encodeURIComponent(`Enquiry for ${SITE.name} — ${name.trim()}`);
-    const body = encodeURIComponent(`${message.trim()}\n\n—\n${name.trim()}\n${from.trim()}`);
+    const body = encodeURIComponent(`${message.trim()}\n\n—\n${name.trim()}`);
     setSubmitted(true);
     window.location.href = `mailto:${SITE.email}?subject=${subject}&body=${body}`;
   };
@@ -82,7 +87,7 @@ export function ContactForm() {
       <button
         type="submit"
         disabled={!ready}
-        className="bg-accent px-6 py-3.5 font-mono text-[11px] uppercase tracking-[0.16em] text-accent-ink transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+        className="tactile-press bg-accent px-6 py-3.5 font-mono text-[11px] uppercase tracking-[0.16em] text-accent-ink transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
       >
         Send message
       </button>

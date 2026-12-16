@@ -44,7 +44,7 @@ export default function WorkPage() {
             <Magnetic strength={0.22}>
               <TransitionLink
                 href="/about"
-                className="inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-line bg-surface/85 px-5 py-3 text-xs font-semibold uppercase tracking-[0.14em] text-ink transition-colors hover:border-accent hover:text-accent-text"
+                className="tactile-press inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-line bg-surface/85 px-5 py-3 text-xs font-semibold uppercase tracking-[0.14em] text-ink transition-colors hover:border-accent hover:text-accent-text"
               >
                 <MessageSquareText className="h-4 w-4 text-accent-text" />
                 <CipherText text="Ask LokiBot" />

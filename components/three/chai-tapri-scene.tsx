@@ -10,6 +10,7 @@ import {
   shouldSkipFrame,
 } from "@/lib/perf-profile";
 import { detectSoftwareGl, scheduleAfterDraw } from "@/lib/webgl";
+import { triggerHaptic } from "@/lib/haptics";
 import { attachStudioEnvironment, disposeSceneResources } from "./r3f-helpers";
 import { createMenuPlaqueTexture, createTapriTextures } from "./tapri-textures";
 import {
@@ -1391,8 +1392,11 @@ export function ChaiTapriScene({
             <button
               key={cam.id}
               type="button"
-              onClick={() => setCameraView(cam.id)}
-              className={`whitespace-nowrap rounded-full px-3 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] transition-colors ${
+              onClick={() => {
+                triggerHaptic("micro");
+                setCameraView(cam.id);
+              }}
+              className={`tactile-press whitespace-nowrap rounded-full px-3 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] transition-colors ${
                 cameraView === cam.id
                   ? "bg-amber-500 text-slate-950"
                   : "text-amber-100/80 hover:text-white"

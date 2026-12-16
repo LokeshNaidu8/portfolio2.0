@@ -7,6 +7,7 @@ import {
   RESUME_PUBLIC_PATH,
   triggerResumeDownload,
 } from "@/lib/resume-download";
+import { triggerHaptic } from "@/lib/haptics";
 
 type DownloadStatus = "idle" | "downloading" | "done";
 
@@ -51,6 +52,7 @@ export function ResumeDownloadLink({
     if (status === "downloading") return;
 
     setStatus("downloading");
+    triggerHaptic("select");
     if (resetTimerRef.current) {
       window.clearTimeout(resetTimerRef.current);
       resetTimerRef.current = null;
@@ -63,8 +65,10 @@ export function ResumeDownloadLink({
         filename,
       });
       setStatus("done");
+      triggerHaptic("success");
     } catch {
       setStatus("idle");
+      triggerHaptic("error");
     } finally {
       resetTimerRef.current = window.setTimeout(() => {
         setStatus("idle");
@@ -80,7 +84,7 @@ export function ResumeDownloadLink({
       aria-label={ariaLabel}
       aria-busy={status === "downloading" ? "true" : undefined}
       data-resume-status={status}
-      className={className}
+      className={`tactile-press ${className}`.trim()}
     >
       {children}
       {showInlineStatus && status === "downloading" && (

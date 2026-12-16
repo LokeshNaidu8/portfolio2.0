@@ -13,6 +13,7 @@ import {
   STACK,
 } from "@/lib/site";
 import { pauseSmoothScroll, resumeSmoothScroll } from "@/lib/scroll-bus";
+import { triggerHaptic } from "@/lib/haptics";
 import { ResumeDownloadLink } from "@/components/ui/resume-download-link";
 
 type CodeToken = {
@@ -361,10 +362,11 @@ export function CodeResumeModal({
       .join("\n");
     try {
       await navigator.clipboard.writeText(plainText);
+      triggerHaptic("success");
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
-      // Clipboard blocked in restricted context
+      triggerHaptic("error");
     }
   };
 
@@ -431,7 +433,7 @@ export function CodeResumeModal({
                 <button
                   type="button"
                   onClick={handleCopy}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-800/70 px-3 py-1.5 font-mono text-[11px] font-medium text-slate-200 transition-colors hover:border-sky-400/60 hover:text-white"
+                  className="tactile-press inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-800/70 px-3 py-1.5 font-mono text-[11px] font-medium text-slate-200 transition-colors hover:border-sky-400/60 hover:text-white"
                 >
                   {copied ? (
                     <>
@@ -456,9 +458,12 @@ export function CodeResumeModal({
 
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={() => {
+                    triggerHaptic("micro");
+                    onClose();
+                  }}
                   aria-label="Exit desktop resume view"
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 py-1.5 font-mono text-[11px] font-semibold text-slate-300 transition-colors hover:border-rose-400/60 hover:text-white"
+                  className="tactile-press inline-flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 py-1.5 font-mono text-[11px] font-semibold text-slate-300 transition-colors hover:border-rose-400/60 hover:text-white"
                 >
                   <X className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">Exit</span>
@@ -476,8 +481,11 @@ export function CodeResumeModal({
                 type="button"
                 role="tab"
                 aria-selected={activeTab === "python"}
-                onClick={() => setActiveTab("python")}
-                className={`inline-flex items-center gap-2 rounded-t-lg border-t-2 px-3.5 py-2 font-mono text-xs transition-colors ${
+                onClick={() => {
+                  triggerHaptic("micro");
+                  setActiveTab("python");
+                }}
+                className={`tactile-press inline-flex items-center gap-2 rounded-t-lg border-t-2 px-3.5 py-2 font-mono text-xs transition-colors ${
                   activeTab === "python"
                     ? "border-sky-400 bg-[#0a0f1c] font-semibold text-white"
                     : "border-transparent text-slate-400 hover:text-slate-200"
@@ -490,8 +498,11 @@ export function CodeResumeModal({
                 type="button"
                 role="tab"
                 aria-selected={activeTab === "json"}
-                onClick={() => setActiveTab("json")}
-                className={`inline-flex items-center gap-2 rounded-t-lg border-t-2 px-3.5 py-2 font-mono text-xs transition-colors ${
+                onClick={() => {
+                  triggerHaptic("micro");
+                  setActiveTab("json");
+                }}
+                className={`tactile-press inline-flex items-center gap-2 rounded-t-lg border-t-2 px-3.5 py-2 font-mono text-xs transition-colors ${
                   activeTab === "json"
                     ? "border-amber-400 bg-[#0a0f1c] font-semibold text-white"
                     : "border-transparent text-slate-400 hover:text-slate-200"
@@ -512,8 +523,11 @@ export function CodeResumeModal({
                   <div className="mt-3 space-y-1 font-mono text-xs">
                     <button
                       type="button"
-                      onClick={() => setActiveTab("python")}
-                      className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors ${
+                      onClick={() => {
+                        triggerHaptic("micro");
+                        setActiveTab("python");
+                      }}
+                      className={`tactile-press flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors ${
                         activeTab === "python"
                           ? "bg-sky-500/15 text-sky-300"
                           : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-200"
@@ -524,8 +538,11 @@ export function CodeResumeModal({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setActiveTab("json")}
-                      className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors ${
+                      onClick={() => {
+                        triggerHaptic("micro");
+                        setActiveTab("json");
+                      }}
+                      className={`tactile-press flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors ${
                         activeTab === "json"
                           ? "bg-amber-500/15 text-amber-300"
                           : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-200"

@@ -5,6 +5,7 @@ import { motion } from "framer-motion";
 import { Card, CardBody, CardFooter } from "@heroui/react";
 import { Code2, ExternalLink, Loader2, Sparkles } from "lucide-react";
 import { CipherText } from "@/components/ui/cipher-text";
+import { triggerHaptic } from "@/lib/haptics";
 import { FEATURED_PROJECTS, type ProjectCategory } from "@/lib/site";
 
 const CATEGORIES: Array<"All" | ProjectCategory> = [
@@ -66,6 +67,7 @@ export function WorkShowcase() {
   }, [isFiltering]);
 
   const handleSelectCategory = (category: "All" | ProjectCategory) => {
+    triggerHaptic("select");
     if (category === selectedCategory) return;
     setSelectedCategory(category);
     startTransition(() => {
@@ -104,7 +106,7 @@ export function WorkShowcase() {
                 aria-selected={active}
                 data-testid={`work-filter-${category.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
                 onClick={() => handleSelectCategory(category)}
-                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.11em] transition-all ${
+                className={`tactile-press inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.11em] transition-all ${
                   active
                     ? "bg-accent text-accent-ink shadow-md shadow-accent/25"
                     : "border border-line bg-surface text-muted hover:border-accent/50 hover:text-ink"
@@ -159,7 +161,11 @@ export function WorkShowcase() {
                 <Card
                   shadow="none"
                   data-cursor="highlight"
-                  className="interactive-card group relative flex h-full flex-col overflow-hidden rounded-3xl border border-line bg-surface/90 transition-shadow duration-300 hover:border-accent/50 hover:shadow-[0_24px_48px_-20px_rgba(15,23,42,0.22)]"
+                  onClick={(e) => {
+                    if ((e.target as HTMLElement).closest("a, button")) return;
+                    triggerHaptic("select");
+                  }}
+                  className="tactile-press interactive-card group relative flex h-full flex-col overflow-hidden rounded-3xl border border-line bg-surface/90 transition-shadow duration-300 hover:border-accent/50 hover:shadow-[0_24px_48px_-20px_rgba(15,23,42,0.22)]"
                 >
                   {/* Vibrant gradient crown ribbon */}
                   <div
@@ -233,7 +239,8 @@ export function WorkShowcase() {
                           href={project.liveUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="kinetic-underline inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-accent-text"
+                          onClick={() => triggerHaptic("select")}
+                          className="tactile-press kinetic-underline inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-accent-text"
                         >
                           <span>Live Demo</span>
                           <ExternalLink className="h-3.5 w-3.5" />
@@ -244,7 +251,8 @@ export function WorkShowcase() {
                           href={project.githubUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="kinetic-underline inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-muted transition-colors hover:text-ink"
+                          onClick={() => triggerHaptic("select")}
+                          className="tactile-press kinetic-underline inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-muted transition-colors hover:text-ink"
                         >
                           <Code2 className="h-3.5 w-3.5" />
                           <span>GitHub</span>

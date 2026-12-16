@@ -42,7 +42,7 @@ export interface UseIdleAttentionOptions {
   /** Ref to the "Lokesh Naidu." navbar pill element */
   targetRef: React.RefObject<HTMLElement | null>;
   /** Fires the background geometric overlay diagonal wave from the given viewport coordinates */
-  onTriggerWave: (origin: { x: number; y: number }) => void;
+  onTriggerWave: (origin: { x: number; y: number; source?: "manual" | "auto-press" }) => void;
 }
 
 export interface UseIdleAttentionReturn {
@@ -739,6 +739,7 @@ export function useIdleAttention({
             onTriggerWaveRef.current({
               x: rect.left + rect.width * 0.5,
               y: rect.top + rect.height * 0.5,
+              source: "auto-press",
             });
           },
         })

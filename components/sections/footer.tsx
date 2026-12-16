@@ -2,6 +2,7 @@
 
 import { TransitionLink } from "@/components/transition/transition-link";
 import { ResumeDownloadLink } from "@/components/ui/resume-download-link";
+import { triggerHaptic } from "@/lib/haptics";
 import { NAV, SITE } from "@/lib/site";
 
 export function Footer() {
@@ -16,13 +17,15 @@ export function Footer() {
           <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-muted">
             <a
               href={`mailto:${SITE.email}`}
-              className="kinetic-underline pb-0.5 transition-colors hover:text-ink"
+              onClick={() => triggerHaptic("nav")}
+              className="tactile-press kinetic-underline pb-0.5 transition-colors hover:text-ink"
             >
               {SITE.email}
             </a>
             <a
               href={SITE.phoneHref}
-              className="kinetic-underline pb-0.5 transition-colors hover:text-ink"
+              onClick={() => triggerHaptic("nav")}
+              className="tactile-press kinetic-underline pb-0.5 transition-colors hover:text-ink"
             >
               {SITE.phone}
             </a>
@@ -36,7 +39,7 @@ export function Footer() {
               <li key={n.href}>
                 <TransitionLink
                   href={n.href}
-                  className="kinetic-underline text-sm text-muted transition-colors hover:text-accent-text"
+                  className="tactile-press kinetic-underline text-sm text-muted transition-colors hover:text-accent-text"
                 >
                   {n.label}
                 </TransitionLink>
@@ -54,7 +57,8 @@ export function Footer() {
                   href={s.href}
                   target="_blank"
                   rel="noreferrer"
-                  className="kinetic-underline text-sm text-muted transition-colors hover:text-accent-text"
+                  onClick={() => triggerHaptic("nav")}
+                  className="tactile-press kinetic-underline text-sm text-muted transition-colors hover:text-accent-text"
                 >
                   {s.label}
                 </a>

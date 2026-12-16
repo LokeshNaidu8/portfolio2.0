@@ -15,6 +15,7 @@ import {
   type CursorMode,
   type CursorShape,
 } from "@/lib/cursor-engine";
+import { subscribeWaveMilestones } from "@/lib/wave-haptics";
 
 const INTERACTIVE_SELECTOR =
   'a, button, [role="button"], [role="tab"], [role="switch"], select, summary';
@@ -132,6 +133,65 @@ export function CustomCursor() {
     });
 
     const pressState = { scale: 1 };
+    const waveRipple = { scaleBump: 0, glow: 0 };
+    const syncCursorWaveGlow = () => {
+      if (waveRipple.glow <= 0.02) {
+        ringSurfaceEl.style.boxShadow = "";
+        return;
+      }
+      const spread = (8 + waveRipple.glow * 12).toFixed(1);
+      ringSurfaceEl.style.boxShadow = `0 0 ${spread}px hsl(var(--accent) / ${(waveRipple.glow * 0.34).toFixed(3)})`;
+    };
+    const unsubWave = subscribeWaveMilestones((ev) => {
+      gsap.killTweensOf(waveRipple);
+      if (ev.cancelled) {
+        gsap.to(waveRipple, {
+          scaleBump: 0,
+          glow: 0,
+          duration: 0.16,
+          ease: "power2.out",
+          onUpdate: syncCursorWaveGlow,
+        });
+        return;
+      }
+      if (ev.isComplete) {
+        gsap.to(waveRipple, {
+          scaleBump: 0.18,
+          glow: 0.85,
+          duration: 0.09,
+          ease: "power2.out",
+          onUpdate: syncCursorWaveGlow,
+          onComplete: () => {
+            gsap.to(waveRipple, {
+              scaleBump: 0,
+              glow: 0,
+              duration: 0.28,
+              ease: "power2.out",
+              onUpdate: syncCursorWaveGlow,
+            });
+          },
+        });
+        return;
+      }
+      const bump = 0.06 + ev.fillRatio * 0.12;
+      const glowLevel = 0.25 + ev.fillRatio * 0.55;
+      gsap.to(waveRipple, {
+        scaleBump: bump,
+        glow: glowLevel,
+        duration: 0.07,
+        ease: "power2.out",
+        onUpdate: syncCursorWaveGlow,
+        onComplete: () => {
+          gsap.to(waveRipple, {
+            scaleBump: bump * 0.35,
+            glow: glowLevel * 0.45,
+            duration: 0.14,
+            ease: "sine.out",
+            onUpdate: syncCursorWaveGlow,
+          });
+        },
+      });
+    });
     let visible = false;
     let currentMode: CursorMode = "default";
     let currentLabel = "";
@@ -342,7 +402,9 @@ export function CustomCursor() {
         currentMode === "highlight" || currentMode === "label" ? Math.sin(breathTime) : 0;
 
       const baseScale =
-        getRingTargetScale(currentMode, false, breathFactor, activeShape) * pressState.scale;
+        getRingTargetScale(currentMode, false, breathFactor, activeShape) *
+        pressState.scale *
+        (1 + waveRipple.scaleBump);
 
       const rotating = shouldRotateOnHighlight(activeShape, currentMode, currentIsHighlight);
       rootEl.setAttribute("data-rotating", rotating ? "true" : "false");
@@ -403,6 +465,7 @@ export function CustomCursor() {
     gsap.ticker.add(tick);
     window.addEventListener("pointermove", onPointerMove, { passive: true });
     window.addEventListener("pointerdown", onNonMousePointerDown, { capture: true, passive: true });
+    window.addEventListener("touchstart", hideCursor, { capture: true, passive: true });
     document.addEventListener("mouseover", onMouseOver, { passive: true });
     document.addEventListener("mouseout", onMouseOut, { passive: true });
     document.addEventListener("mouseleave", hideCursor, { passive: true });
@@ -412,9 +475,12 @@ export function CustomCursor() {
 
     return () => {
       resetSpinRef.current = null;
+      unsubWave();
+      ringSurfaceEl.style.boxShadow = "";
       gsap.ticker.remove(tick);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerdown", onNonMousePointerDown, true);
+      window.removeEventListener("touchstart", hideCursor, true);
       document.removeEventListener("mouseover", onMouseOver);
       document.removeEventListener("mouseout", onMouseOut);
       document.removeEventListener("mouseleave", hideCursor);
@@ -423,6 +489,7 @@ export function CustomCursor() {
       window.removeEventListener("barba:beforeLeave", onBeforeLeave);
       document.documentElement.classList.remove("custom-cursor");
       gsap.killTweensOf(pressState);
+      gsap.killTweensOf(waveRipple);
       gsap.killTweensOf([rootEl, dotEl, ringPosEl, ringSurfaceEl, labelWrapEl]);
     };
   }, [active]);

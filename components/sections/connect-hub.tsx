@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { KineticHeadline } from "@/components/ui/kinetic-text";
 import { ContactForm } from "@/components/sections/contact-form";
+import { triggerHaptic } from "@/lib/haptics";
 import { CONNECT_PLATFORMS, SITE } from "@/lib/site";
 
 function PlatformIcon({ id }: { id: string }) {
@@ -84,10 +85,11 @@ export function ConnectHub() {
   const copyValue = async (field: "email" | "phone", value: string) => {
     try {
       await navigator.clipboard.writeText(value);
+      triggerHaptic("success");
       setCopiedField(field);
       window.setTimeout(() => setCopiedField(null), 2000);
     } catch {
-      // Fallback ignored cleanly
+      triggerHaptic("error");
     }
   };
 
@@ -112,7 +114,7 @@ export function ConnectHub() {
             type="button"
             data-cursor-text="Copy"
             onClick={() => copyValue("email", SITE.email)}
-            className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-4 py-2.5 text-xs font-semibold text-ink transition-all hover:border-accent hover:text-accent-text"
+            className="tactile-press inline-flex items-center gap-2 rounded-full border border-line bg-surface px-4 py-2.5 text-xs font-semibold text-ink transition-all hover:border-accent hover:text-accent-text"
           >
             <Mail className="h-3.5 w-3.5 text-accent-text" />
             <span>{SITE.email}</span>
@@ -127,7 +129,7 @@ export function ConnectHub() {
             type="button"
             data-cursor-text="Copy"
             onClick={() => copyValue("phone", SITE.phone)}
-            className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-4 py-2.5 text-xs font-semibold text-ink transition-all hover:border-accent hover:text-accent-text"
+            className="tactile-press inline-flex items-center gap-2 rounded-full border border-line bg-surface px-4 py-2.5 text-xs font-semibold text-ink transition-all hover:border-accent hover:text-accent-text"
           >
             <Phone className="h-3.5 w-3.5 text-accent-text" />
             <span>{SITE.phone}</span>
@@ -160,9 +162,10 @@ export function ConnectHub() {
                 damping: 24,
                 delay: idx * 0.04,
               }}
+              onClick={() => triggerHaptic("nav")}
               data-cursor="highlight"
               data-cursor-text="Open"
-              className={`interactive-card group relative flex flex-col justify-between overflow-hidden rounded-3xl border border-line bg-surface p-6 transition-shadow duration-300 hover:border-accent/60 hover:shadow-[0_22px_48px_-22px_rgba(15,23,42,0.28)] ${
+              className={`tactile-press interactive-card group relative flex flex-col justify-between overflow-hidden rounded-3xl border border-line bg-surface p-6 transition-shadow duration-300 hover:border-accent/60 hover:shadow-[0_22px_48px_-22px_rgba(15,23,42,0.28)] ${
                 platform.span ?? ""
               }`}
             >

@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { CHAT_STARTER_PROMPTS } from "@/lib/lokeshProfile";
 import { generateGroundedReply } from "@/lib/chat-fallback";
+import { triggerHaptic } from "@/lib/haptics";
 import { SITE } from "@/lib/site";
 
 type ChatMessage = {
@@ -77,6 +78,7 @@ export function LokiChatbot() {
 
   const initLocalSlm = () => {
     if (slmState === "loading" || slmState === "ready") return;
+    triggerHaptic("micro");
     setSlmState("loading");
     setSlmProgress(6);
     setSlmNotice(LOADING_QUIPS[0]);
@@ -112,6 +114,7 @@ export function LokiChatbot() {
           pendingFallbackRef.current.delete(msg.id);
           const meta = generateGroundedReply(rawPrompt);
           setIsTyping(false);
+          triggerHaptic("micro");
           setMessages((prev) => [
             ...prev,
             {
@@ -128,6 +131,7 @@ export function LokiChatbot() {
           pendingFallbackRef.current.delete(msg.id);
           const fallback = generateGroundedReply(rawPrompt);
           setIsTyping(false);
+          triggerHaptic("micro");
           setMessages((prev) => [
             ...prev,
             {
@@ -158,6 +162,7 @@ export function LokiChatbot() {
     const trimmed = textToSend.trim();
     if (!trimmed || isTyping) return;
 
+    triggerHaptic("nav");
     const userMsg: ChatMessage = {
       id: `u-${Date.now()}`,
       role: "user",
@@ -185,6 +190,7 @@ export function LokiChatbot() {
     window.setTimeout(() => {
       const grounded = generateGroundedReply(trimmed);
       setIsTyping(false);
+      triggerHaptic("micro");
       setMessages((prev) => [
         ...prev,
         {
@@ -234,7 +240,7 @@ export function LokiChatbot() {
               type="button"
               onClick={initLocalSlm}
               disabled={slmState === "loading"}
-              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-bg px-3.5 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-ink transition-colors hover:border-accent hover:text-accent-text disabled:opacity-60"
+              className="tactile-press inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-bg px-3.5 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-ink transition-colors hover:border-accent hover:text-accent-text disabled:opacity-60"
             >
               <Cpu className="h-3.5 w-3.5 text-accent-text" />
               <span>{slmState === "loading" ? `Loading ${slmProgress}%` : "Load Browser SLM"}</span>
@@ -346,7 +352,7 @@ export function LokiChatbot() {
                     <div>
                       <TransitionLink
                         href="/chai"
-                        className="inline-flex items-center gap-1.5 rounded-full bg-accent-2/15 px-3.5 py-1.5 font-mono text-[11px] font-semibold text-ink transition-colors hover:bg-accent-2/25"
+                        className="tactile-press inline-flex items-center gap-1.5 rounded-full bg-accent-2/15 px-3.5 py-1.5 font-mono text-[11px] font-semibold text-ink transition-colors hover:bg-accent-2/25"
                       >
                         <Coffee className="h-3.5 w-3.5 text-accent-text" />
                         <span>Visit the 3D Chai Tapri →</span>
@@ -397,7 +403,7 @@ export function LokiChatbot() {
               type="button"
               onClick={() => sendMessage(prompt)}
               disabled={isTyping}
-              className="whitespace-nowrap rounded-full border border-line bg-bg px-3.5 py-1.5 text-xs font-medium text-ink transition-all hover:-translate-y-0.5 hover:border-accent hover:text-accent-text disabled:opacity-50"
+              className="tactile-press whitespace-nowrap rounded-full border border-line bg-bg px-3.5 py-1.5 text-xs font-medium text-ink transition-all hover:-translate-y-0.5 hover:border-accent hover:text-accent-text disabled:opacity-50"
             >
               {prompt}
             </button>
@@ -425,7 +431,7 @@ export function LokiChatbot() {
           type="submit"
           disabled={!input.trim() || isTyping}
           aria-label="Send message to LokiBot"
-          className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-full bg-accent px-5 text-sm font-semibold text-accent-ink shadow-md shadow-accent/25 transition-transform hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-45"
+          className="tactile-press inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-full bg-accent px-5 text-sm font-semibold text-accent-ink shadow-md shadow-accent/25 transition-transform hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-45"
         >
           <Send className="h-4 w-4" />
           <span className="hidden sm:inline">Send</span>

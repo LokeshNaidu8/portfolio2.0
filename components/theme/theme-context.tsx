@@ -25,6 +25,11 @@ import {
   DEFAULT_CURSOR_ENABLED,
   parseStoredCursorEnabled,
 } from "@/lib/cursor-engine";
+import {
+  DEFAULT_HAPTICS_ENABLED,
+  readStoredHapticsEnabled,
+  writeStoredHapticsEnabled,
+} from "@/lib/haptics";
 import { dispatchOverlayWave } from "@/lib/geo-wave-bus";
 import type { OverlayWaveOrigin } from "@/lib/geo-wave";
 
@@ -43,6 +48,8 @@ type PaletteCtx = {
   triggerOverlayWave: (origin: OverlayWaveOrigin) => void;
   customCursorEnabled: boolean;
   setCustomCursorEnabled: (enabled: boolean) => void;
+  hapticsEnabled: boolean;
+  setHapticsEnabled: (enabled: boolean) => void;
   /** Increments whenever CSS theme tokens update so #geo-bg-canvas syncs immediately */
   paletteRevision: number;
   mounted: boolean;
@@ -106,6 +113,9 @@ export function PaletteProvider({ children }: { children: React.ReactNode }) {
   const [customCursorEnabled, setCustomCursorEnabledState] = useState<boolean>(
     DEFAULT_CURSOR_ENABLED,
   );
+  const [hapticsEnabled, setHapticsEnabledState] = useState<boolean>(
+    DEFAULT_HAPTICS_ENABLED,
+  );
   const [paletteRevision, setPaletteRevision] = useState(0);
   const [mounted, setMounted] = useState(false);
 
@@ -114,6 +124,7 @@ export function PaletteProvider({ children }: { children: React.ReactNode }) {
     setStudioThemeIdState(readStoredStudioTheme());
     setOverlayState(readStoredOverlay());
     setCustomCursorEnabledState(readStoredCursorEnabled());
+    setHapticsEnabledState(readStoredHapticsEnabled());
     setMounted(true);
   }, []);
 
@@ -184,6 +195,11 @@ export function PaletteProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const setHapticsEnabled = useCallback((enabled: boolean) => {
+    setHapticsEnabledState(enabled);
+    writeStoredHapticsEnabled(enabled);
+  }, []);
+
   const presetId = useMemo(() => {
     if (studioThemeId) return null;
     const match = PRESETS.find((p) => p.hue === seed.hue && p.softness === seed.softness);
@@ -228,6 +244,8 @@ export function PaletteProvider({ children }: { children: React.ReactNode }) {
       triggerOverlayWave,
       customCursorEnabled,
       setCustomCursorEnabled,
+      hapticsEnabled,
+      setHapticsEnabled,
       paletteRevision,
       mounted,
     }),
@@ -245,6 +263,8 @@ export function PaletteProvider({ children }: { children: React.ReactNode }) {
       triggerOverlayWave,
       customCursorEnabled,
       setCustomCursorEnabled,
+      hapticsEnabled,
+      setHapticsEnabled,
       paletteRevision,
       mounted,
     ],

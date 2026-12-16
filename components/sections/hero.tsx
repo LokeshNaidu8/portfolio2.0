@@ -81,7 +81,7 @@ export function Hero() {
             <Magnetic>
               <TransitionLink
                 href="/work"
-                className="group inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-accent px-6 py-3.5 text-sm font-semibold text-accent-ink shadow-lg shadow-accent/25 transition-transform hover:-translate-y-0.5 hover:opacity-95"
+                className="tactile-press group inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-accent px-6 py-3.5 text-sm font-semibold text-accent-ink shadow-lg shadow-accent/25 transition-transform hover:-translate-y-0.5 hover:opacity-95"
               >
                 <CipherText text="Explore Work" />
                 <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
@@ -91,7 +91,7 @@ export function Hero() {
             <Magnetic strength={0.22}>
               <TransitionLink
                 href="/about"
-                className="inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-line bg-surface/85 px-5 py-3.5 text-sm font-semibold text-ink transition-all hover:-translate-y-0.5 hover:border-accent hover:text-accent-text"
+                className="tactile-press inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-line bg-surface/85 px-5 py-3.5 text-sm font-semibold text-ink transition-all hover:-translate-y-0.5 hover:border-accent hover:text-accent-text"
               >
                 <MessageSquareText className="h-4 w-4 text-accent-text" />
                 <CipherText text="Chat with LokiBot" />
@@ -101,7 +101,7 @@ export function Hero() {
             <Magnetic strength={0.22}>
               <TransitionLink
                 href="/chai"
-                className="inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-accent-2/35 bg-accent-2/10 px-5 py-3.5 text-sm font-semibold text-ink transition-all hover:-translate-y-0.5 hover:bg-accent-2/20"
+                className="tactile-press inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-accent-2/35 bg-accent-2/10 px-5 py-3.5 text-sm font-semibold text-ink transition-all hover:-translate-y-0.5 hover:bg-accent-2/20"
               >
                 <Coffee className="h-4 w-4 text-accent-text" />
                 <CipherText text="Buy me a Chai" />

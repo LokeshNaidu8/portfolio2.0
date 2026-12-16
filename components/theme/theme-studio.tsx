@@ -23,6 +23,7 @@ import {
   tint,
 } from "@/lib/palette";
 import { GEO_OVERLAYS } from "@/lib/geo-overlay";
+import { triggerHaptic } from "@/lib/haptics";
 import { usePalette } from "@/components/theme/theme-context";
 import { pauseSmoothScroll, resumeSmoothScroll } from "@/lib/scroll-bus";
 
@@ -57,6 +58,7 @@ function RailSlider({
         step={1}
         value={value}
         onChange={(v) => onChange(Array.isArray(v) ? v[0] : v)}
+        onChangeEnd={() => triggerHaptic("micro")}
         classNames={{
           base: "w-full",
           trackWrapper: "py-1",
@@ -82,6 +84,8 @@ export function ThemeStudio() {
     setOverlay,
     customCursorEnabled,
     setCustomCursorEnabled,
+    hapticsEnabled,
+    setHapticsEnabled,
     mode,
     toggleMode,
     mounted,
@@ -109,9 +113,12 @@ export function ThemeStudio() {
       <Tooltip content="Theme & Overlay Studio" placement="bottom" delay={250} closeDelay={0}>
         <button
           type="button"
-          onClick={onOpen}
+          onClick={() => {
+            triggerHaptic("micro");
+            onOpen();
+          }}
           aria-label="Open theme settings"
-          className="glass-nav group flex h-11 items-center gap-2 rounded-full px-3 transition-transform hover:scale-[1.03] active:scale-[0.98] sm:h-12 sm:px-3.5"
+          className="tactile-press glass-nav group flex h-11 items-center gap-2 rounded-full px-3 transition-transform hover:scale-[1.03] sm:h-12 sm:px-3.5"
         >
           <span
             className="h-4 w-4 rounded-full border border-white/40 shadow-sm"
@@ -159,8 +166,11 @@ export function ThemeStudio() {
             </div>
             <button
               type="button"
-              onClick={onClose}
-              className="shrink-0 rounded-xl border border-line px-3 py-2 text-xs font-medium text-ink transition-colors hover:border-accent hover:text-accent-text"
+              onClick={() => {
+                triggerHaptic("micro");
+                onClose();
+              }}
+              className="tactile-press shrink-0 rounded-xl border border-line px-3 py-2 text-xs font-medium text-ink transition-colors hover:border-accent hover:text-accent-text"
               aria-label="Close theme settings"
             >
               Close
@@ -168,7 +178,7 @@ export function ThemeStudio() {
           </ModalHeader>
 
           <ModalBody data-lenis-prevent>
-            {/* Appearance & Custom Cursor Quick Controls */}
+            {/* Appearance, Custom Cursor & Haptics Quick Controls */}
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
               <div className="flex items-center gap-3">
                 <span className="text-xs font-medium text-muted">Appearance</span>
@@ -177,8 +187,11 @@ export function ThemeStudio() {
                     <button
                       key={m}
                       type="button"
-                      onClick={() => mode !== m && toggleMode()}
-                      className={`rounded-lg px-3.5 py-1.5 text-xs font-medium capitalize transition-colors ${
+                      onClick={() => {
+                        triggerHaptic("micro");
+                        if (mode !== m) toggleMode();
+                      }}
+                      className={`tactile-press rounded-lg px-3.5 py-1.5 text-xs font-medium capitalize transition-colors ${
                         mode === m ? "bg-accent text-accent-ink" : "text-muted hover:text-ink"
                       }`}
                     >
@@ -188,24 +201,54 @@ export function ThemeStudio() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2.5">
-                <span className="text-xs font-medium text-muted">Custom Cursor</span>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={customCursorEnabled}
-                  aria-label="Toggle custom cursor in color studio"
-                  onClick={() => setCustomCursorEnabled(!customCursorEnabled)}
-                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
-                    customCursorEnabled ? "border-accent bg-accent" : "border-line bg-bg/80"
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-4 w-4 rounded-full bg-surface shadow-sm transition-transform duration-200 ${
-                      customCursorEnabled ? "translate-x-[22px]" : "translate-x-[3px]"
+              <div className="flex flex-wrap items-center gap-4">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-medium text-muted">Custom Cursor</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={customCursorEnabled}
+                    aria-label="Toggle custom cursor in color studio"
+                    onClick={() => {
+                      triggerHaptic("micro");
+                      setCustomCursorEnabled(!customCursorEnabled);
+                    }}
+                    className={`tactile-press relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                      customCursorEnabled ? "border-accent bg-accent" : "border-line bg-bg/80"
                     }`}
-                  />
-                </button>
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 rounded-full bg-surface shadow-sm transition-transform duration-200 ${
+                        customCursorEnabled ? "translate-x-[22px]" : "translate-x-[3px]"
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-medium text-muted">Haptics</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={hapticsEnabled}
+                    aria-label="Toggle haptic feedback in color studio"
+                    data-testid="studio-haptics-toggle"
+                    onClick={() => {
+                      const next = !hapticsEnabled;
+                      setHapticsEnabled(next);
+                      if (next) triggerHaptic("micro", { enabled: true });
+                    }}
+                    className={`tactile-press relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                      hapticsEnabled ? "border-accent bg-accent" : "border-line bg-bg/80"
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 rounded-full bg-surface shadow-sm transition-transform duration-200 ${
+                        hapticsEnabled ? "translate-x-[22px]" : "translate-x-[3px]"
+                      }`}
+                    />
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -221,8 +264,11 @@ export function ThemeStudio() {
                       key={item.id}
                       type="button"
                       aria-pressed={active}
-                      onClick={() => setOverlay(item.id)}
-                      className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                      onClick={() => {
+                        triggerHaptic("micro");
+                        setOverlay(item.id);
+                      }}
+                      className={`tactile-press rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                         active
                           ? "border-accent bg-accent text-accent-ink"
                           : "border-line text-muted hover:border-ink/40 hover:text-ink"
@@ -246,8 +292,11 @@ export function ThemeStudio() {
                       key={theme.id}
                       type="button"
                       aria-pressed={active}
-                      onClick={() => setStudioTheme(theme.id)}
-                      className={`flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition-colors ${
+                      onClick={() => {
+                        triggerHaptic("micro");
+                        setStudioTheme(theme.id);
+                      }}
+                      className={`tactile-press flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition-colors ${
                         active
                           ? "border-accent bg-accent/12 text-ink"
                           : "border-line hover:border-ink/40"
@@ -277,9 +326,12 @@ export function ThemeStudio() {
                   <button
                     key={t}
                     type="button"
-                    onClick={() => setTab(t)}
+                    onClick={() => {
+                      triggerHaptic("micro");
+                      setTab(t);
+                    }}
                     aria-pressed={tab === t}
-                    className={`rounded-lg px-3.5 py-1.5 text-xs font-medium capitalize transition-colors ${
+                    className={`tactile-press rounded-lg px-3.5 py-1.5 text-xs font-medium capitalize transition-colors ${
                       tab === t ? "bg-accent text-accent-ink" : "text-muted hover:text-ink"
                     }`}
                   >
@@ -305,7 +357,10 @@ export function ThemeStudio() {
                     <button
                       key={p.id}
                       type="button"
-                      onClick={() => setPreset(p.id)}
+                      onClick={() => {
+                        triggerHaptic("micro");
+                        setPreset(p.id);
+                      }}
                       aria-pressed={active}
                       aria-label={p.recommended ? `${p.name} — Best Pick theme` : p.name}
                       data-recommended={p.recommended ? "true" : undefined}
@@ -318,7 +373,7 @@ export function ThemeStudio() {
                             }
                           : undefined
                       }
-                      className={`group flex flex-col gap-2 rounded-xl border p-2.5 text-left transition-colors sm:p-3 ${
+                      className={`tactile-press group flex flex-col gap-2 rounded-xl border p-2.5 text-left transition-colors sm:p-3 ${
                         active ? "" : "border-line hover:border-ink/40"
                       }`}
                     >
@@ -391,8 +446,11 @@ export function ThemeStudio() {
                 <Button
                   variant="bordered"
                   radius="lg"
-                  className="w-full border-line text-xs font-semibold text-ink data-[hover=true]:border-accent"
-                  onPress={() => setStudioTheme("dark-obsidian")}
+                  className="tactile-press w-full border-line text-xs font-semibold text-ink data-[hover=true]:border-accent"
+                  onPress={() => {
+                    triggerHaptic("micro");
+                    setStudioTheme("dark-obsidian");
+                  }}
                 >
                   Reset to Dark Obsidian
                 </Button>

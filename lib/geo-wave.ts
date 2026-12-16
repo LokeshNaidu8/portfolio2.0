@@ -15,9 +15,12 @@ export const WAVE_FADE_DURATION = 0.85;
 export const WAVE_EDGE_SOFTNESS = 145;
 export const WAVE_CREST_WIDTH = 135;
 
+export type OverlayWaveSource = "manual" | "auto-press";
+
 export interface OverlayWaveOrigin {
   x: number;
   y: number;
+  source?: OverlayWaveSource;
 }
 
 export interface OverlayWaveState {
@@ -35,6 +38,8 @@ export interface OverlayWaveState {
   intensity: number;
   /** True when triggered while overlay was "none", enabling a one-shot grid pass */
   oneShotGrid: boolean;
+  /** Origin trigger source so idle auto-press waves check browser userActivation */
+  source: OverlayWaveSource;
 }
 
 export interface WaveSample {
@@ -92,6 +97,7 @@ export function createOverlayWave(
     progress: WAVE_START_OFFSET,
     intensity: 1,
     oneShotGrid,
+    source: origin.source ?? "manual",
   };
 }
 

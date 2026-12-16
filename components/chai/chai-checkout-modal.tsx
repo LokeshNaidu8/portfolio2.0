@@ -16,6 +16,7 @@ import {
 import { CHAI_TIERS, type ChaiTier } from "@/lib/site";
 import { MAX_CHAI_QUANTITY, MIN_CHAI_QUANTITY } from "@/lib/razorpay";
 import { pauseSmoothScroll, resumeSmoothScroll } from "@/lib/scroll-bus";
+import { triggerHaptic } from "@/lib/haptics";
 import {
   useRazorpayCheckout,
   type VerifiedChaiReceipt,
@@ -69,17 +70,20 @@ export function ChaiCheckoutModal({
   const totalInr = tier.priceInr * quantity;
 
   const handleDecrement = () => {
+    triggerHaptic("micro");
     clearError();
     setQuantity((q) => Math.max(MIN_CHAI_QUANTITY, q - 1));
   };
 
   const handleIncrement = () => {
+    triggerHaptic("micro");
     clearError();
     setQuantity((q) => Math.min(MAX_CHAI_QUANTITY, q + 1));
   };
 
   const handlePayClick = () => {
     if (isBusy) return;
+    triggerHaptic("nav");
     void startCheckout({
       tier,
       quantity,
@@ -162,10 +166,13 @@ export function ChaiCheckoutModal({
                   <button
                     type="button"
                     disabled={isBusy}
-                    onClick={onClose}
+                    onClick={() => {
+                      triggerHaptic("micro");
+                      onClose();
+                    }}
                     data-cursor="highlight"
                     aria-label="Close checkout modal"
-                    className="flex h-8 w-8 items-center justify-center rounded-full border border-line/70 bg-bg/70 text-ink transition-colors hover:border-accent hover:text-accent-text disabled:opacity-40"
+                    className="tactile-press flex h-8 w-8 items-center justify-center rounded-full border border-line/70 bg-bg/70 text-ink transition-colors hover:border-accent hover:text-accent-text disabled:opacity-40"
                   >
                     <X className="h-4 w-4" />
                   </button>
@@ -188,11 +195,12 @@ export function ChaiCheckoutModal({
                         type="button"
                         disabled={isBusy}
                         onClick={() => {
+                          triggerHaptic("select");
                           clearError();
                           onSelectTier(item);
                         }}
                         data-cursor="highlight"
-                        className={`flex items-center justify-between rounded-2xl border px-3 py-2 text-left transition-all ${
+                        className={`tactile-press flex items-center justify-between rounded-2xl border px-3 py-2 text-left transition-all ${
                           active
                             ? "border-accent bg-accent/12 text-ink shadow-sm ring-1 ring-accent/35"
                             : "border-line/70 bg-bg/60 text-muted hover:border-accent/50 hover:text-ink"
@@ -230,7 +238,7 @@ export function ChaiCheckoutModal({
                       onClick={handleDecrement}
                       data-cursor="highlight"
                       aria-label="Decrease cup quantity"
-                      className="flex h-7 w-7 items-center justify-center rounded-full text-ink transition-colors hover:bg-accent/15 hover:text-accent-text disabled:opacity-35"
+                      className="tactile-press flex h-7 w-7 items-center justify-center rounded-full text-ink transition-colors hover:bg-accent/15 hover:text-accent-text disabled:opacity-35"
                     >
                       <Minus className="h-3.5 w-3.5" />
                     </button>
@@ -246,7 +254,7 @@ export function ChaiCheckoutModal({
                       onClick={handleIncrement}
                       data-cursor="highlight"
                       aria-label="Increase cup quantity"
-                      className="flex h-7 w-7 items-center justify-center rounded-full text-ink transition-colors hover:bg-accent/15 hover:text-accent-text disabled:opacity-35"
+                      className="tactile-press flex h-7 w-7 items-center justify-center rounded-full text-ink transition-colors hover:bg-accent/15 hover:text-accent-text disabled:opacity-35"
                     >
                       <Plus className="h-3.5 w-3.5" />
                     </button>
@@ -321,7 +329,7 @@ export function ChaiCheckoutModal({
                       type="button"
                       onClick={handlePayClick}
                       data-cursor="highlight"
-                      className="mt-1.5 inline-flex items-center gap-1 font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-accent-text hover:underline"
+                      className="tactile-press mt-1.5 inline-flex items-center gap-1 font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-accent-text hover:underline"
                     >
                       <RotateCcw className="h-3 w-3" />
                       <span>Try again</span>
@@ -337,7 +345,7 @@ export function ChaiCheckoutModal({
                 onClick={handlePayClick}
                 data-cursor="highlight"
                 data-testid="razorpay-pay-btn"
-                className="flex w-full items-center justify-center gap-2 rounded-2xl bg-accent px-5 py-3.5 text-sm font-bold text-accent-ink shadow-lg shadow-accent/25 transition-transform hover:-translate-y-0.5 disabled:translate-y-0 disabled:opacity-65"
+                className="tactile-press flex w-full items-center justify-center gap-2 rounded-2xl bg-accent px-5 py-3.5 text-sm font-bold text-accent-ink shadow-lg shadow-accent/25 transition-transform hover:-translate-y-0.5 disabled:translate-y-0 disabled:opacity-65"
               >
                 {isBusy ? (
                   <Loader2 className="h-4 w-4 animate-spin" />

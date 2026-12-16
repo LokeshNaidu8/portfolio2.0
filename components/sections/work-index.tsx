@@ -3,6 +3,7 @@
 import { motion } from "framer-motion";
 import { ArrowUpRight, Briefcase } from "lucide-react";
 import { TransitionLink } from "@/components/transition/transition-link";
+import { triggerHaptic } from "@/lib/haptics";
 import { EXPERIENCE, type ExperienceItem } from "@/lib/site";
 
 function ExperienceRow({ item, expanded, index }: { item: ExperienceItem; expanded: boolean; index: number }) {
@@ -33,7 +34,8 @@ function ExperienceRow({ item, expanded, index }: { item: ExperienceItem; expand
               href={item.companyUrl}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 transition-colors hover:text-accent-text"
+              onClick={() => triggerHaptic("select")}
+              className="tactile-press inline-flex items-center gap-1.5 transition-colors hover:text-accent-text"
             >
               <span>{item.company}</span>
               <ArrowUpRight className="h-4 w-4 opacity-60" />
@@ -96,8 +98,9 @@ function ExperienceRow({ item, expanded, index }: { item: ExperienceItem; expand
       ) : (
         <TransitionLink
           href="/work"
+          hapticPattern="select"
           aria-label={`View full details for ${item.company} — ${item.role}`}
-          className="block"
+          className="tactile-press block"
         >
           {inner}
         </TransitionLink>

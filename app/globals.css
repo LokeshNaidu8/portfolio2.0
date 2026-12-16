@@ -487,3 +487,24 @@ body {
   transform-origin: bottom;
   will-change: transform;
 }
+
+/* Tactile micro-compression (scale 0.96, 120ms spring release) paired with haptic triggers */
+.tactile-press {
+  transition-property: scale, transform;
+  transition-duration: 120ms;
+  transition-timing-function: cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+
+.tactile-press:active:not(:disabled):not([aria-disabled="true"]) {
+  scale: 0.96;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tactile-press {
+    transition: none !important;
+  }
+  .tactile-press:active:not(:disabled):not([aria-disabled="true"]) {
+    scale: 1 !important;
+  }
+}
+

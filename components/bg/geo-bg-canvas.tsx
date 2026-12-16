@@ -23,6 +23,7 @@ import {
 import {
   createOverlayWave,
   enqueueWave,
+  evaluateWaveInfluence,
   MAX_CONCURRENT_WAVES,
   sampleActiveWaves,
   WAVE_END_PADDING,
@@ -34,12 +35,29 @@ import {
 } from "@/lib/geo-wave";
 import { registerOverlayWaveHandler } from "@/lib/geo-wave-bus";
 import {
+  createWaveHapticTracker,
+  evaluateWaveHapticStep,
+  fireWaveMilestoneFeedback,
+  stopWaveHapticFeedback,
+  type WaveHapticTracker,
+} from "@/lib/wave-haptics";
+import {
   buildIdleIntensityMap,
   createIdleGlowSystem,
   IDLE_DELAY_MS,
   OVERLAY_IDLE_CONFIGS,
   stepIdleGlowSystem,
 } from "@/lib/geo-idle-glow";
+import {
+  computeTouchSpotlightRadius,
+  createTouchSpotlightState,
+  handleTouchEnd,
+  handleTouchMove,
+  handleTouchStart,
+  resetTouchSpotlight,
+  sampleTouchSpotlightEnergy,
+  stepTouchSpotlight,
+} from "@/lib/geo-touch";
 
 interface CanvasPalette {
   accents: [RgbTuple, RgbTuple, RgbTuple];
@@ -79,19 +97,25 @@ function readCanvasPalette(mode: "light" | "dark"): CanvasPalette {
  *
  * Mounted outside the page-transition container so it stays alive across every
  * Barba/route transition with zero re-initialization:
- * - DPR capped at 1.5
+ * - DPR capped at 2
  * - Precomputed geometry rebuilt only on debounced resize (150ms) or preset switch
  * - Pointer & scroll velocity smoothed via gsap.quickTo()
+ * - Passive mobile touch spotlight + 8-point swipe trail + 0.72s ease-out fade in refs
  * - Layered alpha strokes instead of shadowBlur for sustained 60fps performance
  * - Pauses requestAnimationFrame when overlay === "none", tab is hidden, or reduced-motion
  */
 export function GeoBgCanvas() {
-  const { overlay, mode, studioThemeId, paletteRevision } = usePalette();
+  const { overlay, mode, studioThemeId, paletteRevision, hapticsEnabled } = usePalette();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [renderState, setRenderState] = useState<"active" | "paused" | "static">("active");
 
   const overlayRef = useRef<GeoOverlayId>(overlay);
   overlayRef.current = overlay;
+
+  const hapticsEnabledRef = useRef<boolean>(hapticsEnabled);
+  hapticsEnabledRef.current = hapticsEnabled;
+
+  const cancelWaveHapticsRef = useRef<((onlyNonOneShot?: boolean) => void) | null>(null);
 
   const paletteRef = useRef<CanvasPalette>(readCanvasPalette(mode));
 
@@ -99,6 +123,13 @@ export function GeoBgCanvas() {
   useEffect(() => {
     paletteRef.current = readCanvasPalette(mode);
   }, [mode, paletteRevision]);
+
+  // Immediately stop hardware vibration if user disables haptics mid-wave
+  useEffect(() => {
+    if (!hapticsEnabled) {
+      cancelWaveHapticsRef.current?.(false);
+    }
+  }, [hapticsEnabled]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -111,7 +142,7 @@ export function GeoBgCanvas() {
 
     let width = window.innerWidth;
     let height = window.innerHeight;
-    let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     let gridGeo: GridGeometry = buildModularGrid(width, height);
     let isoGeo: IsoGeometry = buildIsometricMesh(width, height);
@@ -119,6 +150,8 @@ export function GeoBgCanvas() {
     let radialGeo: RadialGeometry = buildRadialCrosshairs(width, height);
 
     const pointer = { x: width * 0.52, y: height * 0.42, active: 0 };
+    const touchState = createTouchSpotlightState();
+    let touchRadius = computeTouchSpotlightRadius(width);
     const scrollMotion = { y: window.scrollY, velocity: 0 };
     const idleSystem = createIdleGlowSystem();
     let lastActivityTime = performance.now();
@@ -149,15 +182,128 @@ export function GeoBgCanvas() {
     };
     syncIdleDataAttrs(false, 0, 0);
 
-    type ActiveWaveEntry = { state: OverlayWaveState; timeline: gsap.core.Timeline };
+    let lastTouchActiveAttr = "";
+    let lastTouchGlowAttr = "";
+    let lastTouchTrailAttr = "";
+    let lastTouchRadiusAttr = "";
+    const syncTouchDataAttrs = () => {
+      const nextActive = touchState.active ? "true" : "false";
+      const nextGlow = (touchState.active ? touchState.opacity * touchState.boost : 0).toFixed(2);
+      const nextTrail = String(touchState.trail.length);
+      const nextRadius = String(touchRadius);
+      if (nextActive !== lastTouchActiveAttr) {
+        canvas.dataset.touchActive = nextActive;
+        lastTouchActiveAttr = nextActive;
+      }
+      if (nextGlow !== lastTouchGlowAttr) {
+        canvas.dataset.touchGlow = nextGlow;
+        lastTouchGlowAttr = nextGlow;
+      }
+      if (nextTrail !== lastTouchTrailAttr) {
+        canvas.dataset.touchTrail = nextTrail;
+        lastTouchTrailAttr = nextTrail;
+      }
+      if (nextRadius !== lastTouchRadiusAttr) {
+        canvas.dataset.touchRadius = nextRadius;
+        lastTouchRadiusAttr = nextRadius;
+      }
+    };
+    syncTouchDataAttrs();
+
+    type ActiveWaveEntry = {
+      state: OverlayWaveState;
+      timeline: gsap.core.Timeline;
+      haptics: WaveHapticTracker;
+    };
     let activeWaves: ActiveWaveEntry[] = [];
     let waveSeq = 0;
 
     const getWaveStates = (): OverlayWaveState[] => activeWaves.map((entry) => entry.state);
+    let lastWaveCountAttr = "";
+    let lastWaveTotalAttr = "";
+    let lastWaveColoredAttr = "";
+    let lastWaveRatioAttr = "";
+    let lastWaveFinishedAttr = "";
+
     const syncWaveDataAttr = () => {
-      canvas.dataset.activeWaves = String(activeWaves.length);
+      const nextCount = String(activeWaves.length);
+      if (nextCount !== lastWaveCountAttr) {
+        canvas.dataset.activeWaves = nextCount;
+        lastWaveCountAttr = nextCount;
+      }
+      const latest = activeWaves.length > 0 ? activeWaves[activeWaves.length - 1] : null;
+      const nextTotal = String(latest ? latest.haptics.totalVisibleTiles : 0);
+      const nextColored = String(latest ? latest.haptics.coloredTileCount : 0);
+      const nextRatio = (latest ? latest.haptics.fillRatio : 0).toFixed(3);
+      const nextFinished = latest ? (latest.haptics.hapticsFinished ? "true" : "false") : "true";
+
+      if (nextTotal !== lastWaveTotalAttr) {
+        canvas.dataset.waveTotalTiles = nextTotal;
+        lastWaveTotalAttr = nextTotal;
+      }
+      if (nextColored !== lastWaveColoredAttr) {
+        canvas.dataset.waveColoredTiles = nextColored;
+        lastWaveColoredAttr = nextColored;
+      }
+      if (nextRatio !== lastWaveRatioAttr) {
+        canvas.dataset.waveFillRatio = nextRatio;
+        lastWaveRatioAttr = nextRatio;
+      }
+      if (nextFinished !== lastWaveFinishedAttr) {
+        canvas.dataset.waveHapticsFinished = nextFinished;
+        lastWaveFinishedAttr = nextFinished;
+      }
     };
     syncWaveDataAttr();
+
+    const findLatestFillingWave = (): ActiveWaveEntry | null => {
+      for (let i = activeWaves.length - 1; i >= 0; i--) {
+        if (!activeWaves[i].haptics.hapticsFinished) {
+          return activeWaves[i];
+        }
+      }
+      return null;
+    };
+
+    const reportWaveTileProgress = (
+      entry: ActiveWaveEntry | null,
+      totalVisible: number,
+      coloredTiles: number,
+    ) => {
+      if (!entry || entry.haptics.hapticsFinished) return;
+      const step = evaluateWaveHapticStep(
+        entry.haptics,
+        totalVisible,
+        coloredTiles,
+        performance.now(),
+      );
+      syncWaveDataAttr();
+      if (step.shouldPulse && hapticsEnabledRef.current && !prefersReducedMotion) {
+        fireWaveMilestoneFeedback({
+          durationMs: step.durationMs,
+          fillRatio: step.fillRatio,
+          isComplete: step.isComplete,
+          source: entry.state.source,
+          enabled: hapticsEnabledRef.current,
+          reducedMotion: prefersReducedMotion,
+        });
+      }
+    };
+
+    cancelWaveHapticsRef.current = (onlyNonOneShot = false) => {
+      const trackers: WaveHapticTracker[] = [];
+      for (let i = 0; i < activeWaves.length; i++) {
+        if (!onlyNonOneShot || !activeWaves[i].state.oneShotGrid) {
+          trackers.push(activeWaves[i].haptics);
+        }
+      }
+      if (trackers.length > 0) {
+        stopWaveHapticFeedback(trackers);
+        syncWaveDataAttr();
+      } else if (!onlyNonOneShot) {
+        stopWaveHapticFeedback();
+      }
+    };
 
     // Smooth pointer & scroll tracking via gsap.quickTo (zero React re-renders)
     const setPointerX = gsap.quickTo(pointer, "x", { duration: 0.34, ease: "power3.out" });
@@ -172,7 +318,8 @@ export function GeoBgCanvas() {
     const resizeCanvas = () => {
       width = window.innerWidth;
       height = window.innerHeight;
-      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      touchRadius = computeTouchSpotlightRadius(width);
       canvas.width = Math.max(1, Math.floor(width * dpr));
       canvas.height = Math.max(1, Math.floor(height * dpr));
       canvas.style.width = `${width}px`;
@@ -184,6 +331,7 @@ export function GeoBgCanvas() {
       constellationGeo = buildConstellation(width, height);
       radialGeo = buildRadialCrosshairs(width, height);
       idleSystem.sparks.length = 0;
+      syncTouchDataAttrs();
     };
 
     resizeCanvas();
@@ -200,7 +348,7 @@ export function GeoBgCanvas() {
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      if (isCoarsePointer || overlayRef.current === "none") return;
+      if (e.pointerType !== "mouse" || isCoarsePointer || overlayRef.current === "none") return;
       const moved = Math.hypot(e.clientX - lastRawPointerX, e.clientY - lastRawPointerY);
       if (moved < 1.5 && lastRawPointerX > -9000) return;
       lastRawPointerX = e.clientX;
@@ -213,6 +361,43 @@ export function GeoBgCanvas() {
 
     const onPointerLeave = () => {
       setPointerActive(0);
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (overlayRef.current === "none" || prefersReducedMotion) return;
+      const touch = e.touches[0];
+      if (!touch) return;
+      lastActivityTime = performance.now();
+      setPointerActive(0);
+      handleTouchStart(touchState, touch.clientX, touch.clientY);
+      syncTouchDataAttrs();
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (overlayRef.current === "none" || prefersReducedMotion) return;
+      const touch = e.touches[0];
+      if (!touch) return;
+      lastActivityTime = performance.now();
+      handleTouchMove(touchState, touch.clientX, touch.clientY);
+      syncTouchDataAttrs();
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (overlayRef.current === "none" || prefersReducedMotion) return;
+      if (e.touches.length === 0) {
+        lastActivityTime = performance.now();
+        handleTouchEnd(touchState);
+      } else {
+        const remaining = e.touches[0];
+        handleTouchMove(touchState, remaining.clientX, remaining.clientY);
+      }
+      syncTouchDataAttrs();
+    };
+
+    const onTouchCancel = () => {
+      if (overlayRef.current === "none" || prefersReducedMotion) return;
+      handleTouchEnd(touchState);
+      syncTouchDataAttrs();
     };
 
     let lastRawScrollY = window.scrollY;
@@ -275,7 +460,7 @@ export function GeoBgCanvas() {
       }
       const idleMap = isOneShot ? null : buildIdleIntensityMap(idleSystem);
 
-      // Subtle warm/accent radial pool under active pointer (no shadowBlur)
+      // Subtle warm/accent radial pool under active pointer or fingertip (no shadowBlur)
       if (!isOneShot && pointer.active > 0.02) {
         const glowGrad = ctx.createRadialGradient(
           pointer.x,
@@ -298,6 +483,29 @@ export function GeoBgCanvas() {
         );
       }
 
+      if (!isOneShot && touchState.active && touchState.opacity > 0.02) {
+        const touchStrength = touchState.opacity * touchState.boost;
+        const touchGrad = ctx.createRadialGradient(
+          touchState.x,
+          touchState.y,
+          6,
+          touchState.x,
+          touchState.y,
+          touchRadius * 1.15,
+        );
+        const haloAlpha = (pal.isDark ? 0.135 : 0.082) * touchStrength;
+        touchGrad.addColorStop(0, rgba(pal.accents[1], haloAlpha));
+        touchGrad.addColorStop(0.48, rgba(pal.accents[0], haloAlpha * 0.58));
+        touchGrad.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = touchGrad;
+        ctx.fillRect(
+          touchState.x - touchRadius * 1.2,
+          touchState.y - touchRadius * 1.2,
+          touchRadius * 2.4,
+          touchRadius * 2.4,
+        );
+      }
+
       // Pass 1: Batched resting architectural grid hairlines (0.05–0.07 dark / subtle light)
       const baseLineScale = isOneShot ? oneShotAlpha : 1;
       if (baseLineScale > 0.005) {
@@ -317,8 +525,12 @@ export function GeoBgCanvas() {
         ctx.stroke();
       }
 
-      // Pass 2: Cursor proximity + smooth idle tile glows + diagonal signature wave cascade
+      // Pass 2: Cursor / Touch proximity + smooth idle tile glows + diagonal signature wave cascade
       const hasWaves = waves.length > 0;
+      const hasTouch = !isOneShot && touchState.active;
+      const fillingEntry = hasWaves ? findLatestFillingWave() : null;
+      let waveVisibleTotal = 0;
+      let waveColoredCount = 0;
       let maxIdleGlow = 0;
       for (let i = 0; i < cells.length; i++) {
         const cell = cells[i];
@@ -329,15 +541,34 @@ export function GeoBgCanvas() {
         const cx = cell.x + cell.w * 0.5;
         const cy = y + cell.h * 0.5;
 
+        if (
+          fillingEntry &&
+          y + cell.h > 0 &&
+          y < height &&
+          cell.x + cell.w > 0 &&
+          cell.x < width
+        ) {
+          waveVisibleTotal += 1;
+          if (evaluateWaveInfluence(cx, cy, fillingEntry.state).fill >= 0.08) {
+            waveColoredCount += 1;
+          }
+        }
+
         let cursorEnergy = 0;
         let idleEnergy = 0;
         if (!isOneShot) {
-          let target = 0;
+          let pointerTarget = 0;
           if (pointer.active > 0.01) {
-            target = computeProximityFalloff(cx - pointer.x, cy - pointer.y, radius) * pointer.active;
+            pointerTarget =
+              computeProximityFalloff(cx - pointer.x, cy - pointer.y, radius) * pointer.active;
           }
+          const touchEnergy = hasTouch
+            ? sampleTouchSpotlightEnergy(touchState, cx, cy, touchRadius)
+            : 0;
+          const target = Math.max(pointerTarget, Math.min(1, touchEnergy));
           cell.energy = stepCellEnergy(cell.energy, target, dt);
-          cursorEnergy = cell.energy;
+          const touchFloor = touchEnergy * (touchState.boost > 1.02 ? 0.92 : 0.72);
+          cursorEnergy = Math.min(1.15, Math.max(cell.energy, touchFloor));
           idleEnergy = idleMap?.get(i)?.intensity ?? 0;
           if (idleEnergy > maxIdleGlow) maxIdleGlow = idleEnergy;
         }
@@ -398,6 +629,10 @@ export function GeoBgCanvas() {
         }
       }
 
+      if (fillingEntry) {
+        reportWaveTileProgress(fillingEntry, waveVisibleTotal, waveColoredCount);
+      }
+
       if (!isOneShot) {
         syncIdleDataAttrs(isIdle, idleSystem.sparks.length, maxIdleGlow);
       }
@@ -428,6 +663,29 @@ export function GeoBgCanvas() {
       );
       const idleMap = buildIdleIntensityMap(idleSystem);
 
+      if (touchState.active && touchState.opacity > 0.02) {
+        const touchStrength = touchState.opacity * touchState.boost;
+        const touchGrad = ctx.createRadialGradient(
+          touchState.x,
+          touchState.y,
+          6,
+          touchState.x,
+          touchState.y,
+          touchRadius * 1.12,
+        );
+        const haloAlpha = (pal.isDark ? 0.125 : 0.075) * touchStrength;
+        touchGrad.addColorStop(0, rgba(pal.accents[0], haloAlpha));
+        touchGrad.addColorStop(0.5, rgba(pal.accents[2], haloAlpha * 0.55));
+        touchGrad.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = touchGrad;
+        ctx.fillRect(
+          touchState.x - touchRadius * 1.15,
+          touchState.y - touchRadius * 1.15,
+          touchRadius * 2.3,
+          touchRadius * 2.3,
+        );
+      }
+
       // Pass 1: Resting isometric wireframe hairlines
       ctx.beginPath();
       for (let i = 0; i < diamonds.length; i++) {
@@ -451,19 +709,45 @@ export function GeoBgCanvas() {
       ctx.strokeStyle = rgba(pal.isDark ? pal.ink : pal.line, pal.isDark ? 0.055 : 0.36);
       ctx.stroke();
 
-      // Pass 2: Highlighted isometric facets & edges near cursor + smooth idle glows + wave cascade
+      // Pass 2: Highlighted isometric facets & edges near cursor / touch + smooth idle glows + wave cascade
       let maxIdleGlow = 0;
+      const hasTouch = touchState.active;
+      const fillingEntry = hasWaves ? findLatestFillingWave() : null;
+      let waveVisibleTotal = 0;
+      let waveColoredCount = 0;
       for (let i = 0; i < diamonds.length; i++) {
         const d = diamonds[i];
         let cy = d.cy - driftY;
         if (cy + d.halfH < -tileH) cy += totalHeight;
         if (cy - d.halfH > height + tileH) continue;
 
-        const target =
+        if (
+          fillingEntry &&
+          cy >= 0 &&
+          cy <= height &&
+          d.cx >= 0 &&
+          d.cx <= width
+        ) {
+          waveVisibleTotal += 1;
+          if (evaluateWaveInfluence(d.cx, cy, fillingEntry.state).fill >= 0.08) {
+            waveColoredCount += 1;
+          }
+        }
+
+        const pointerTarget =
           pointer.active > 0.01
             ? computeProximityFalloff(d.cx - pointer.x, cy - pointer.y, radius) * pointer.active
             : 0;
+        const touchEnergy = hasTouch
+          ? sampleTouchSpotlightEnergy(touchState, d.cx, cy, touchRadius)
+          : 0;
+        const target = Math.max(pointerTarget, Math.min(1, touchEnergy));
         d.energy = stepCellEnergy(d.energy, target, dt);
+
+        const activeDiamondEnergy = Math.min(
+          1.15,
+          Math.max(d.energy, touchEnergy * (touchState.boost > 1.02 ? 0.92 : 0.72)),
+        );
 
         const idleEnergy = idleMap.get(i)?.intensity ?? 0;
         if (idleEnergy > maxIdleGlow) maxIdleGlow = idleEnergy;
@@ -471,7 +755,7 @@ export function GeoBgCanvas() {
         const wave = hasWaves
           ? sampleActiveWaves(d.cx, cy, waves)
           : { fill: 0, crest: 0, oneShotAlpha: 0 };
-        const ambientOrCursor = Math.max(d.energy, idleEnergy);
+        const ambientOrCursor = Math.max(activeDiamondEnergy, idleEnergy);
         const e = Math.max(ambientOrCursor, wave.fill);
         if (e < 0.012 && wave.crest < 0.012) continue;
 
@@ -505,14 +789,21 @@ export function GeoBgCanvas() {
         );
         ctx.stroke();
 
-        if (d.hasSpine && Math.max(wave.fill, idleEnergy) > 0.14) {
+        if (d.hasSpine && Math.max(wave.fill, idleEnergy, activeDiamondEnergy * 0.7) > 0.14) {
           ctx.beginPath();
           ctx.moveTo(d.cx, cy - d.halfH);
           ctx.lineTo(d.cx, cy + d.halfH);
           ctx.lineWidth = 1.1;
-          ctx.strokeStyle = rgba(accent, Math.max(wave.fill, idleEnergy) * 0.52);
+          ctx.strokeStyle = rgba(
+            accent,
+            Math.min(0.65, Math.max(wave.fill, idleEnergy, activeDiamondEnergy * 0.7) * 0.52),
+          );
           ctx.stroke();
         }
+      }
+
+      if (fillingEntry) {
+        reportWaveTileProgress(fillingEntry, waveVisibleTotal, waveColoredCount);
       }
 
       syncIdleDataAttrs(isIdle, idleSystem.sparks.length, maxIdleGlow);
@@ -528,7 +819,35 @@ export function GeoBgCanvas() {
 
       const nodeWaveFill = new Float32Array(nodes.length);
       const nodeWaveCrest = new Float32Array(nodes.length);
+      const nodeTouchFloor = new Float32Array(nodes.length);
       const visibleIndices: number[] = [];
+      const hasTouch = touchState.active;
+
+      if (hasTouch && touchState.opacity > 0.02) {
+        const touchGrad = ctx.createRadialGradient(
+          touchState.x,
+          touchState.y,
+          6,
+          touchState.x,
+          touchState.y,
+          touchRadius * 1.05,
+        );
+        const haloAlpha = (pal.isDark ? 0.11 : 0.065) * touchState.opacity * touchState.boost;
+        touchGrad.addColorStop(0, rgba(pal.accents[0], haloAlpha));
+        touchGrad.addColorStop(0.55, rgba(pal.accents[1], haloAlpha * 0.5));
+        touchGrad.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = touchGrad;
+        ctx.fillRect(
+          touchState.x - touchRadius * 1.1,
+          touchState.y - touchRadius * 1.1,
+          touchRadius * 2.2,
+          touchRadius * 2.2,
+        );
+      }
+
+      const fillingEntry = hasWaves ? findLatestFillingWave() : null;
+      let waveVisibleTotal = 0;
+      let waveColoredCount = 0;
 
       for (let i = 0; i < nodes.length; i++) {
         const n = nodes[i];
@@ -543,17 +862,35 @@ export function GeoBgCanvas() {
         if (n.x >= 20 && n.x <= width - 20 && n.y >= 20 && n.y <= height - 20) {
           visibleIndices.push(i);
         }
-        const target =
+        if (fillingEntry && n.x >= 0 && n.x <= width && n.y >= 0 && n.y <= height) {
+          waveVisibleTotal += 1;
+          if (evaluateWaveInfluence(n.x, n.y, fillingEntry.state).fill >= 0.08) {
+            waveColoredCount += 1;
+          }
+        }
+        const pointerTarget =
           pointer.active > 0.01
             ? computeProximityFalloff(n.x - pointer.x, n.y - pointer.y, radius) * pointer.active
             : 0;
+        const touchEnergy = hasTouch
+          ? sampleTouchSpotlightEnergy(touchState, n.x, n.y, touchRadius)
+          : 0;
+        const target = Math.max(pointerTarget, Math.min(1, touchEnergy));
         n.energy = stepCellEnergy(n.energy, target, dt);
+        nodeTouchFloor[i] = Math.min(
+          1.15,
+          Math.max(n.energy, touchEnergy * (touchState.boost > 1.02 ? 0.92 : 0.72)),
+        );
 
         if (hasWaves) {
           const sample = sampleActiveWaves(n.x, n.y, waves);
           nodeWaveFill[i] = sample.fill;
           nodeWaveCrest[i] = sample.crest;
         }
+      }
+
+      if (fillingEntry) {
+        reportWaveTileProgress(fillingEntry, waveVisibleTotal, waveColoredCount);
       }
 
       stepIdleGlowSystem(
@@ -573,10 +910,10 @@ export function GeoBgCanvas() {
         if (glow > maxIdleGlow) maxIdleGlow = glow;
       }
 
-      // Draw resting & wave/cursor/idle illuminated triangulation edges
+      // Draw resting & wave/cursor/touch/idle illuminated triangulation edges
       for (let i = 0; i < nodes.length; i++) {
         const a = nodes[i];
-        const aEnergy = Math.max(a.energy, nodeIdle[i], nodeWaveFill[i]);
+        const aEnergy = Math.max(nodeTouchFloor[i], nodeIdle[i], nodeWaveFill[i]);
         for (let j = i + 1; j < nodes.length; j++) {
           const b = nodes[j];
           const dx = a.x - b.x;
@@ -585,7 +922,7 @@ export function GeoBgCanvas() {
           if (distSq > linkSq) continue;
 
           const proxFactor = 1 - Math.sqrt(distSq) / linkDistance;
-          const bEnergy = Math.max(b.energy, nodeIdle[j], nodeWaveFill[j]);
+          const bEnergy = Math.max(nodeTouchFloor[j], nodeIdle[j], nodeWaveFill[j]);
           const pairEnergy = Math.max(aEnergy, bEnergy);
           const pairCrest = Math.max(nodeWaveCrest[i], nodeWaveCrest[j]);
 
@@ -614,11 +951,12 @@ export function GeoBgCanvas() {
         }
       }
 
-      // Draw vertices + idle/wave bloom rings + subtle cursor links
+      // Draw vertices + idle/wave bloom rings + subtle cursor/touch vector links
       for (let i = 0; i < nodes.length; i++) {
         const n = nodes[i];
         const accent = pal.accents[n.accentIndex];
-        const e = Math.max(n.energy, nodeIdle[i], nodeWaveFill[i]);
+        const touchNodeEnergy = nodeTouchFloor[i];
+        const e = Math.max(touchNodeEnergy, nodeIdle[i], nodeWaveFill[i]);
         const crest = nodeWaveCrest[i];
 
         if (n.energy > 0.12 && pointer.active > 0.05) {
@@ -628,6 +966,21 @@ export function GeoBgCanvas() {
           ctx.lineWidth = 0.85;
           ctx.strokeStyle = rgba(accent, n.energy * (pal.isDark ? 0.28 : 0.2));
           ctx.stroke();
+        }
+
+        if (hasTouch && touchState.opacity > 0.05 && touchNodeEnergy > 0.14) {
+          const distTouch = Math.hypot(n.x - touchState.x, n.y - touchState.y);
+          if (distTouch <= touchRadius) {
+            ctx.beginPath();
+            ctx.moveTo(n.x, n.y);
+            ctx.lineTo(touchState.x, touchState.y);
+            ctx.lineWidth = 0.95;
+            ctx.strokeStyle = rgba(
+              accent,
+              Math.min(0.42, touchNodeEnergy * touchState.opacity * (pal.isDark ? 0.34 : 0.24)),
+            );
+            ctx.stroke();
+          }
         }
 
         if (e > 0.04) {
@@ -668,7 +1021,13 @@ export function GeoBgCanvas() {
       const scrollAngle = scrollMotion.y * 0.00055 + scrollMotion.velocity * 0.0025;
       const pointerDistFromCenter = Math.hypot(pointer.x - centerX, pointer.y - centerY);
       const pointerAngle = Math.atan2(pointer.y - centerY, pointer.x - centerX);
+      const hasTouch = touchState.active && (touchState.opacity > 0.01 || touchState.trail.length > 0);
+      const touchDistFromCenter = hasTouch
+        ? Math.hypot(touchState.x - centerX, touchState.y - centerY)
+        : 0;
+      const touchAngle = hasTouch ? Math.atan2(touchState.y - centerY, touchState.x - centerX) : 0;
       const hasWaves = waves.length > 0;
+      const pointerRadialPool = Math.min(260, Math.max(180, width * 0.18));
 
       const ringCandidates = Array.from({ length: rings.length }, (_, idx) => idx);
       stepIdleGlowSystem(
@@ -680,6 +1039,28 @@ export function GeoBgCanvas() {
       );
       const idleMap = buildIdleIntensityMap(idleSystem);
 
+      if (hasTouch && touchState.opacity > 0.02) {
+        const touchGrad = ctx.createRadialGradient(
+          touchState.x,
+          touchState.y,
+          6,
+          touchState.x,
+          touchState.y,
+          touchRadius * 1.1,
+        );
+        const haloAlpha = (pal.isDark ? 0.115 : 0.065) * touchState.opacity * touchState.boost;
+        touchGrad.addColorStop(0, rgba(pal.accents[0], haloAlpha));
+        touchGrad.addColorStop(0.55, rgba(pal.accents[1], haloAlpha * 0.5));
+        touchGrad.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = touchGrad;
+        ctx.fillRect(
+          touchState.x - touchRadius * 1.15,
+          touchState.y - touchRadius * 1.15,
+          touchRadius * 2.3,
+          touchRadius * 2.3,
+        );
+      }
+
       // Subtle architectural crosshair axes
       ctx.beginPath();
       ctx.moveTo(0, centerY + 0.5);
@@ -690,29 +1071,56 @@ export function GeoBgCanvas() {
       ctx.strokeStyle = rgba(pal.isDark ? pal.ink : pal.line, pal.isDark ? 0.045 : 0.28);
       ctx.stroke();
 
-      // Blueprint crosshair (+) lattice that pulses with an accent flare as the diagonal wave passes
-      if (hasWaves) {
-        const spacing = width < 640 ? 96 : 120;
+      // Blueprint crosshair (+) lattice that pulses with diagonal waves, mouse hover, or touch swipe
+      const fillingEntry = hasWaves ? findLatestFillingWave() : null;
+      let waveVisibleTotal = 0;
+      let waveColoredCount = 0;
+      if (hasWaves || pointer.active > 0.02 || hasTouch) {
+        const spacing = width < 640 ? 92 : 120;
         const arm = 7;
         for (let gy = spacing * 0.5; gy < height; gy += spacing) {
           for (let gx = spacing * 0.5; gx < width; gx += spacing) {
-            const sample = sampleActiveWaves(gx, gy, waves);
-            if (sample.fill < 0.03) continue;
+            if (fillingEntry) {
+              waveVisibleTotal += 1;
+              if (evaluateWaveInfluence(gx, gy, fillingEntry.state).fill >= 0.08) {
+                waveColoredCount += 1;
+              }
+            }
+            const waveSample = hasWaves
+              ? sampleActiveWaves(gx, gy, waves)
+              : { fill: 0, crest: 0, oneShotAlpha: 0 };
+            const pointerGlow =
+              pointer.active > 0.02
+                ? computeProximityFalloff(gx - pointer.x, gy - pointer.y, pointerRadialPool) *
+                  pointer.active
+                : 0;
+            const touchGlow = hasTouch
+              ? sampleTouchSpotlightEnergy(touchState, gx, gy, touchRadius)
+              : 0;
+            const localFill = Math.max(waveSample.fill, pointerGlow * 0.85, Math.min(1, touchGlow));
+            if (localFill < 0.03) continue;
+
             const accent = pal.accents[Math.abs(Math.round(gx + gy)) % 3];
-            const flareArm = arm + sample.crest * 5;
+            const flareArm = arm + waveSample.crest * 5 + Math.max(pointerGlow, touchGlow) * 3.5;
             ctx.beginPath();
             ctx.moveTo(gx - flareArm, gy);
             ctx.lineTo(gx + flareArm, gy);
             ctx.moveTo(gx, gy - flareArm);
             ctx.lineTo(gx, gy + flareArm);
-            ctx.lineWidth = 1.2 + sample.crest * 0.8;
+            ctx.lineWidth = 1.2 + waveSample.crest * 0.8 + Math.min(0.6, touchGlow * 0.45);
             ctx.strokeStyle = rgba(
               accent,
-              Math.min(0.78, sample.fill * (pal.isDark ? 0.58 : 0.48) + sample.crest * 0.22),
+              Math.min(
+                0.82,
+                localFill * (pal.isDark ? 0.62 : 0.5) + waveSample.crest * 0.22,
+              ),
             );
             ctx.stroke();
           }
         }
+      }
+      if (fillingEntry) {
+        reportWaveTileProgress(fillingEntry, waveVisibleTotal, waveColoredCount);
       }
 
       let maxIdleGlow = 0;
@@ -724,10 +1132,31 @@ export function GeoBgCanvas() {
           (prefersReducedMotion ? 0 : elapsed * 0.03 * ring.speedFactor);
         const accent = pal.accents[ring.accentIndex];
 
-        // Proximity glow when cursor hovers near this ring's radius
+        // Proximity glow when cursor or fingertip + trail hovers near this ring's radius
         const ringDelta = Math.abs(pointerDistFromCenter - ring.radius);
-        const cursorRingEnergy =
+        const pointerRingEnergy =
           pointer.active > 0.02 ? Math.max(0, 1 - ringDelta / 92) * pointer.active : 0;
+
+        let touchRingEnergy = 0;
+        if (hasTouch) {
+          if (touchState.opacity > 0.01) {
+            const touchRingDelta = Math.abs(touchDistFromCenter - ring.radius);
+            touchRingEnergy = Math.max(
+              touchRingEnergy,
+              Math.max(0, 1 - touchRingDelta / 115) * touchState.opacity * touchState.boost,
+            );
+          }
+          const fadeScale = touchState.touching ? 1 : Math.max(0.25, touchState.opacity);
+          for (let tIdx = 0; tIdx < touchState.trail.length; tIdx++) {
+            const pt = touchState.trail[tIdx];
+            const rem = Math.max(0, 1 - pt.age / pt.life);
+            const ptDist = Math.hypot(pt.x - centerX, pt.y - centerY);
+            const ptDelta = Math.abs(ptDist - ring.radius);
+            const wake = Math.max(0, 1 - ptDelta / 98) * rem * rem * 0.72 * fadeScale;
+            if (wake > touchRingEnergy) touchRingEnergy = wake;
+          }
+        }
+        const cursorRingEnergy = Math.min(1.1, Math.max(pointerRingEnergy, touchRingEnergy));
 
         // Smooth ambient idle glow when static
         const idleSpark = idleMap.get(i);
@@ -830,14 +1259,26 @@ export function GeoBgCanvas() {
         }
 
         // Cursor-aligned glowing arc indicator
-        if (cursorRingEnergy > 0.1) {
+        if (pointerRingEnergy > 0.1) {
           ctx.beginPath();
           ctx.arc(centerX, centerY, ring.radius, pointerAngle - 0.24, pointerAngle + 0.24);
           ctx.lineWidth = 3.5;
-          ctx.strokeStyle = rgba(accent, cursorRingEnergy * 0.22);
+          ctx.strokeStyle = rgba(accent, pointerRingEnergy * 0.22);
           ctx.stroke();
           ctx.lineWidth = 1.5;
-          ctx.strokeStyle = rgba(accent, cursorRingEnergy * 0.72);
+          ctx.strokeStyle = rgba(accent, pointerRingEnergy * 0.72);
+          ctx.stroke();
+        }
+
+        // Touch-aligned glowing arc indicator
+        if (touchRingEnergy > 0.08 && touchState.opacity > 0.02) {
+          ctx.beginPath();
+          ctx.arc(centerX, centerY, ring.radius, touchAngle - 0.28, touchAngle + 0.28);
+          ctx.lineWidth = 4.2;
+          ctx.strokeStyle = rgba(accent, Math.min(0.28, touchRingEnergy * 0.24));
+          ctx.stroke();
+          ctx.lineWidth = 1.65;
+          ctx.strokeStyle = rgba(accent, Math.min(0.84, touchRingEnergy * 0.78));
           ctx.stroke();
         }
       }
@@ -856,6 +1297,8 @@ export function GeoBgCanvas() {
       }
 
       if (activeOverlay === "none") {
+        resetTouchSpotlight(touchState);
+        syncTouchDataAttrs();
         syncIdleDataAttrs(false, 0, 0);
         if (waves.length === 0) return;
         let maxOneShotAlpha = 0;
@@ -901,6 +1344,8 @@ export function GeoBgCanvas() {
       ) {
         rafId = 0;
         if (overlayRef.current === "none" && !hasWaves) {
+          resetTouchSpotlight(touchState);
+          syncTouchDataAttrs();
           ctx.clearRect(0, 0, width, height);
           setRenderState("paused");
         } else if (prefersReducedMotion && !hasWaves) {
@@ -911,18 +1356,25 @@ export function GeoBgCanvas() {
         }
         return;
       }
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      const rawDt = Math.max(0.001, (now - lastTime) / 1000);
+      const dt = Math.min(0.05, rawDt);
       lastTime = now;
       const elapsed = (now - startTime) / 1000;
+
+      // Advance mobile touch spotlight, 8-point swipe trail, and ease-out post-lift fade in refs
+      stepTouchSpotlight(touchState, Math.min(0.1, rawDt));
+      syncTouchDataAttrs();
 
       // Decay scroll velocity smoothly back toward 0 when user stops scrolling
       if (Math.abs(scrollMotion.velocity) > 0.05 && now - lastScrollTime > 90) {
         scrollMotion.velocity *= 0.9;
       }
 
-      // Page is considered static/idle once pointer & scroll have been still for IDLE_DELAY_MS
+      // Page is considered static/idle once pointer/touch & scroll have been still for IDLE_DELAY_MS
       const isIdle =
-        now - lastActivityTime >= IDLE_DELAY_MS && Math.abs(scrollMotion.velocity) < 0.2;
+        !touchState.touching &&
+        now - lastActivityTime >= IDLE_DELAY_MS &&
+        Math.abs(scrollMotion.velocity) < 0.2;
       if (isIdle && !wasIdle) {
         wasIdle = true;
         // Gently soften the stationary cursor halo so ambient random glows take center stage
@@ -944,6 +1396,8 @@ export function GeoBgCanvas() {
       }
       if (overlayRef.current === "none" && !hasWaves) {
         stopLoop();
+        resetTouchSpotlight(touchState);
+        syncTouchDataAttrs();
         ctx.clearRect(0, 0, width, height);
         setRenderState("paused");
         return;
@@ -966,8 +1420,22 @@ export function GeoBgCanvas() {
       const oneShotGrid = overlayRef.current === "none";
       const waveState = createOverlayWave(waveSeq, origin, width, height, oneShotGrid);
 
+      // Supersede haptic output of older concurrent waves so only the newest wave drives tactile rhythm
+      for (let i = 0; i < activeWaves.length; i++) {
+        activeWaves[i].haptics.hapticsFinished = true;
+      }
+
+      const hapticsTracker = createWaveHapticTracker(
+        waveState.source,
+        performance.now(),
+        waveState.source === "manual",
+      );
+
+      // Auto-press waves check userActivation safely and fire no synchronous click tick;
+      // manual clicks fire a synchronous 4ms opening tick in the handler so audio/visual listeners also pulse cleanly.
       const timeline = gsap.timeline({
         onComplete: () => {
+          hapticsTracker.hapticsFinished = true;
           activeWaves = activeWaves.filter((entry) => entry.state.id !== waveState.id);
           syncWaveDataAttr();
           syncLoopState();
@@ -994,10 +1462,13 @@ export function GeoBgCanvas() {
 
       const { nextQueue, evicted } = enqueueWave(
         activeWaves,
-        { state: waveState, timeline },
+        { state: waveState, timeline, haptics: hapticsTracker },
         MAX_CONCURRENT_WAVES,
       );
-      evicted.forEach((entry) => entry.timeline.kill());
+      evicted.forEach((entry) => {
+        entry.haptics.hapticsFinished = true;
+        entry.timeline.kill();
+      });
       activeWaves = nextQueue;
       syncWaveDataAttr();
       syncLoopState();
@@ -1005,34 +1476,63 @@ export function GeoBgCanvas() {
 
     registerOverlayWaveHandler(triggerWave);
 
-    const onVisibilityChange = () => syncLoopState();
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        cancelWaveHapticsRef.current?.(false);
+      }
+      syncLoopState();
+    };
+    const onBeforeLeave = () => {
+      cancelWaveHapticsRef.current?.(false);
+    };
 
     window.addEventListener("resize", onResize, { passive: true });
     window.addEventListener("pointermove", onPointerMove, { passive: true });
     window.addEventListener("pointerleave", onPointerLeave, { passive: true });
+    window.addEventListener("touchstart", onTouchStart, { passive: true });
+    window.addEventListener("touchmove", onTouchMove, { passive: true });
+    window.addEventListener("touchend", onTouchEnd, { passive: true });
+    window.addEventListener("touchcancel", onTouchCancel, { passive: true });
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("wheel", onWheel, { passive: true });
     document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("barba:beforeLeave", onBeforeLeave);
 
     // Expose hook so overlay changes from React immediately trigger syncLoopState
-    const onOverlaySync = () => syncLoopState();
+    const onOverlaySync = () => {
+      if (overlayRef.current === "none") {
+        cancelWaveHapticsRef.current?.(true);
+      }
+      syncLoopState();
+    };
     window.addEventListener("geo-bg:sync", onOverlaySync);
 
     syncLoopState();
 
     return () => {
       registerOverlayWaveHandler(null);
-      activeWaves.forEach((entry) => entry.timeline.kill());
+      cancelWaveHapticsRef.current?.(false);
+      cancelWaveHapticsRef.current = null;
+      activeWaves.forEach((entry) => {
+        entry.haptics.hapticsFinished = true;
+        entry.timeline.kill();
+      });
       activeWaves = [];
       idleSystem.sparks.length = 0;
+      resetTouchSpotlight(touchState);
       stopLoop();
       window.clearTimeout(resizeTimer);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerleave", onPointerLeave);
+      window.removeEventListener("touchstart", onTouchStart);
+      window.removeEventListener("touchmove", onTouchMove);
+      window.removeEventListener("touchend", onTouchEnd);
+      window.removeEventListener("touchcancel", onTouchCancel);
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("wheel", onWheel);
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("barba:beforeLeave", onBeforeLeave);
       window.removeEventListener("geo-bg:sync", onOverlaySync);
       gsap.killTweensOf(pointer);
       gsap.killTweensOf(scrollMotion);

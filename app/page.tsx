@@ -61,7 +61,7 @@ export default function HomePage() {
           </div>
           <TransitionLink
             href="/connect"
-            className="kinetic-underline group inline-flex shrink-0 items-center gap-1.5 self-start whitespace-nowrap font-mono text-[11px] font-semibold uppercase tracking-[0.15em] text-accent-text md:self-end"
+            className="tactile-press kinetic-underline group inline-flex shrink-0 items-center gap-1.5 self-start whitespace-nowrap font-mono text-[11px] font-semibold uppercase tracking-[0.15em] text-accent-text md:self-end"
           >
             <Share2 className="h-3.5 w-3.5 shrink-0" />
             <CipherText text="8-platform Connect Hub" />
@@ -79,7 +79,7 @@ export default function HomePage() {
                 href={card.href}
                 data-cursor="highlight"
                 data-cursor-text={cursorLabel}
-                className={`interactive-card group flex flex-col justify-between rounded-3xl border border-line bg-gradient-to-br ${card.gradient} bg-surface/85 p-7 transition-all duration-300 hover:-translate-y-1.5 hover:border-accent/60 hover:shadow-[0_22px_44px_-22px_rgba(15,23,42,0.25)]`}
+                className={`tactile-press interactive-card group flex flex-col justify-between rounded-3xl border border-line bg-gradient-to-br ${card.gradient} bg-surface/85 p-7 transition-all duration-300 hover:-translate-y-1.5 hover:border-accent/60 hover:shadow-[0_22px_44px_-22px_rgba(15,23,42,0.25)]`}
               >
                 <div>
                   <div className="mb-5 flex items-center justify-between">
@@ -130,7 +130,7 @@ export default function HomePage() {
                 <Magnetic>
                   <TransitionLink
                     href="/connect"
-                    className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-accent px-6 py-3.5 text-sm font-semibold text-accent-ink shadow-lg shadow-accent/25 transition-transform hover:-translate-y-0.5"
+                    className="tactile-press inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-accent px-6 py-3.5 text-sm font-semibold text-accent-ink shadow-lg shadow-accent/25 transition-transform hover:-translate-y-0.5"
                   >
                     <CipherText text="Connect Me" />
                     <ArrowRight className="h-4 w-4" />

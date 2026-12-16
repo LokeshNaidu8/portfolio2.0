@@ -18,6 +18,7 @@ import { KineticHeadline, PageMotion } from "@/components/ui/kinetic-text";
 import type { TapriPhase } from "@/components/three/chai-tapri-scene";
 import { ChaiCheckoutModal } from "@/components/chai/chai-checkout-modal";
 import { usePalette } from "@/components/theme/theme-context";
+import { triggerHaptic } from "@/lib/haptics";
 import { CHAI_TIERS, type ChaiTier } from "@/lib/site";
 import type { VerifiedChaiReceipt } from "@/lib/use-razorpay-checkout";
 
@@ -128,6 +129,7 @@ export default function ChaiPage() {
   }, []);
 
   const handleOpenTier = (tier: ChaiTier) => {
+    triggerHaptic("select");
     setSelectedTier(tier);
     setCheckoutTier(tier);
   };
@@ -138,6 +140,7 @@ export default function ChaiPage() {
   };
 
   const handlePaymentVerified = (receipt: VerifiedChaiReceipt) => {
+    triggerHaptic("success");
     clearTimers();
     setCheckoutTier(null);
     setSelectedTier(receipt.tier);
@@ -198,6 +201,7 @@ export default function ChaiPage() {
   };
 
   const handleCheckoutDismissed = () => {
+    triggerHaptic("micro");
     showToast({
       tone: "info",
       message: "Checkout paused — the Chai Wala is keeping the stove warm whenever you're ready.",
@@ -206,6 +210,7 @@ export default function ChaiPage() {
   };
 
   const handleCheckoutError = (message: string) => {
+    triggerHaptic("error");
     showToast({
       tone: "error",
       message,
@@ -248,7 +253,7 @@ export default function ChaiPage() {
                   handleOpenTier(selectedTier);
                 }}
                 data-cursor="highlight"
-                className="ml-1 inline-flex shrink-0 items-center gap-1 rounded-full bg-accent px-2.5 py-1 text-[11px] font-bold text-accent-ink"
+                className="tactile-press ml-1 inline-flex shrink-0 items-center gap-1 rounded-full bg-accent px-2.5 py-1 text-[11px] font-bold text-accent-ink"
               >
                 <RotateCcw className="h-3 w-3" />
                 <span>Retry</span>
@@ -287,7 +292,7 @@ export default function ChaiPage() {
               type="button"
               onClick={() => handleOpenTier(selectedTier)}
               data-cursor="highlight"
-              className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-accent px-5 py-3 text-sm font-semibold text-accent-ink shadow-lg shadow-accent/25 transition-transform hover:-translate-y-0.5"
+              className="tactile-press inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-accent px-5 py-3 text-sm font-semibold text-accent-ink shadow-lg shadow-accent/25 transition-transform hover:-translate-y-0.5"
             >
               <Coffee className="h-4 w-4" />
               <span>
@@ -373,10 +378,13 @@ export default function ChaiPage() {
                 <div className="flex flex-col items-start gap-2 sm:items-end">
                   <button
                     type="button"
-                    onClick={() => setLatestReceipt(null)}
+                    onClick={() => {
+                      triggerHaptic("micro");
+                      setLatestReceipt(null);
+                    }}
                     data-cursor="highlight"
                     aria-label="Dismiss receipt"
-                    className="hidden h-7 w-7 items-center justify-center rounded-full border border-line/70 bg-bg/70 text-muted transition-colors hover:border-accent hover:text-ink sm:flex"
+                    className="tactile-press hidden h-7 w-7 items-center justify-center rounded-full border border-line/70 bg-bg/70 text-muted transition-colors hover:border-accent hover:text-ink sm:flex"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -396,7 +404,7 @@ export default function ChaiPage() {
                     type="button"
                     onClick={() => handleOpenTier(latestReceipt.tier)}
                     data-cursor="highlight"
-                    className="inline-flex items-center gap-1.5 rounded-full border border-accent/45 bg-accent/12 px-3.5 py-1.5 text-xs font-semibold text-accent-text transition-colors hover:bg-accent hover:text-accent-ink"
+                    className="tactile-press inline-flex items-center gap-1.5 rounded-full border border-accent/45 bg-accent/12 px-3.5 py-1.5 text-xs font-semibold text-accent-text transition-colors hover:bg-accent hover:text-accent-ink"
                   >
                     <Coffee className="h-3.5 w-3.5" />
                     <span>Order Another Cup</span>
@@ -443,7 +451,7 @@ export default function ChaiPage() {
                 data-cursor="highlight"
                 data-cursor-text="Pour"
                 data-testid={`chai-tier-card-${tier.id}`}
-                className={`interactive-card group relative flex flex-col justify-between overflow-hidden rounded-3xl border bg-surface/85 p-6 text-left backdrop-blur-md transition-shadow hover:shadow-xl ${
+                className={`tactile-press interactive-card group relative flex flex-col justify-between overflow-hidden rounded-3xl border bg-surface/85 p-6 text-left backdrop-blur-md transition-shadow hover:shadow-xl ${
                   isSelected ? "border-accent ring-2 ring-accent/25" : "border-line"
                 }`}
               >

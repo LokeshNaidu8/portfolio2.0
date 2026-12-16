@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Award, ExternalLink, GraduationCap, Music, Sparkles } from "lucide-react";
 import { KineticHeadline, PageMotion } from "@/components/ui/kinetic-text";
+import { HapticAnchor } from "@/components/ui/haptic-anchor";
 import { LokiChatbot } from "@/components/chat/loki-chatbot";
 import { CERTIFICATIONS, CREATIVE_PURSUITS, EDUCATION, LANGUAGES, SITE, STACK } from "@/lib/site";
 
@@ -115,7 +116,7 @@ export default function AboutPage() {
               </div>
 
               {cert.certificateUrl && (
-                <a
+                <HapticAnchor
                   href={cert.certificateUrl}
                   target="_blank"
                   rel="noreferrer"
@@ -123,7 +124,7 @@ export default function AboutPage() {
                 >
                   <span>View certificate</span>
                   <ExternalLink className="h-3.5 w-3.5" />
-                </a>
+                </HapticAnchor>
               )}
             </div>
           ))}
@@ -149,14 +150,14 @@ export default function AboutPage() {
                 <h3 className="font-display text-lg font-bold text-ink">{item.title}</h3>
                 <p className="mt-2 text-sm leading-relaxed text-muted">{item.body}</p>
               </div>
-              <a
+              <HapticAnchor
                 href={item.href}
                 target="_blank"
                 rel="noreferrer"
                 className="mt-5 inline-flex items-center gap-1 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-accent-text hover:underline"
               >
                 {item.linkLabel}
-              </a>
+              </HapticAnchor>
             </div>
           ))}
         </div>

@@ -10,6 +10,7 @@ import {
   shouldSkipFrame,
 } from "@/lib/perf-profile";
 import { detectSoftwareGl, scheduleAfterDraw } from "@/lib/webgl";
+import { triggerHaptic } from "@/lib/haptics";
 import {
   attachStudioEnvironment,
   createContactShadowTexture,
@@ -218,6 +219,7 @@ export function DevWorkstationScene() {
 
   const openResumeZoom = useCallback(() => {
     if (zoomedRef.current) return;
+    triggerHaptic("select");
     zoomedRef.current = true;
     setZoomed(true);
     wakeLoopRef.current?.();
@@ -1041,7 +1043,7 @@ export function DevWorkstationScene() {
             type="button"
             onClick={openResumeZoom}
             aria-label="Zoom into desktop screen and inspect resume in code format"
-            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full bg-accent px-3.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-accent-ink shadow-lg shadow-accent/25 transition-transform hover:-translate-y-0.5"
+            className="tactile-press pointer-events-auto inline-flex items-center gap-1.5 rounded-full bg-accent px-3.5 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-accent-ink shadow-lg shadow-accent/25 transition-transform hover:-translate-y-0.5"
           >
             <Code2 className="h-3.5 w-3.5" />
             <span>Inspect Resume.py</span>

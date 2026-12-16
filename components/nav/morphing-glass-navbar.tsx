@@ -18,6 +18,13 @@ import {
   computeScrollProgress,
   resolveShortcutRoute,
 } from "@/lib/navbar-telemetry";
+import { isReducedMotionPreferred, triggerHaptic } from "@/lib/haptics";
+import { playTactileTick, unlockTactileAudio } from "@/lib/tactile-audio";
+import {
+  dispatchWaveMilestone,
+  subscribeWaveMilestones,
+  WAVE_OPENING_PULSE_MS,
+} from "@/lib/wave-haptics";
 import { useIdleAttention } from "@/lib/use-idle-attention";
 
 const RING_RADIUS = 23;
@@ -39,7 +46,7 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 export function MorphingGlassNavbar() {
   const pathname = usePathname();
   const { navigate } = useTransitionRouter();
-  const { triggerOverlayWave, mode, toggleMode, mounted } = usePalette();
+  const { triggerOverlayWave, mode, toggleMode, mounted, hapticsEnabled } = usePalette();
   const ringGradId = useId();
 
   const [isOpen, setIsOpen] = useState(false);
@@ -52,6 +59,8 @@ export function MorphingGlassNavbar() {
   });
 
   const isDesktopRef = useRef(true);
+  const hapticsEnabledRef = useRef(hapticsEnabled);
+  hapticsEnabledRef.current = hapticsEnabled;
   const scrollState = useRef<NavbarScrollState>({ lastY: 0, lastToggleAt: 0 });
   const containerRef = useRef<HTMLDivElement>(null);
   const deckRef = useRef<HTMLElement>(null);
@@ -245,16 +254,120 @@ export function MorphingGlassNavbar() {
     }
   };
 
+  // Unlock Web Audio tactile synthesizer on the first real user gesture so later desktop auto-presses play cleanly
   useEffect(() => {
+    const onFirstGesture = () => {
+      if (unlockTactileAudio()) {
+        window.removeEventListener("pointerdown", onFirstGesture, true);
+        window.removeEventListener("touchstart", onFirstGesture, true);
+        window.removeEventListener("keydown", onFirstGesture, true);
+      }
+    };
+    window.addEventListener("pointerdown", onFirstGesture, { capture: true, passive: true });
+    window.addEventListener("touchstart", onFirstGesture, { capture: true, passive: true });
+    window.addEventListener("keydown", onFirstGesture, { capture: true, passive: true });
     return () => {
+      window.removeEventListener("pointerdown", onFirstGesture, true);
+      window.removeEventListener("touchstart", onFirstGesture, true);
+      window.removeEventListener("keydown", onFirstGesture, true);
+    };
+  }, []);
+
+  // Sync subtle accent border/glow halo on the active pill with live tile-coloring milestones
+  useEffect(() => {
+    const halo = { v: 0 };
+    const applyHalo = (el: HTMLElement | null) => {
+      if (!el) return;
+      if (halo.v <= 0.01) {
+        el.style.boxShadow = "";
+        el.style.borderColor = "";
+        return;
+      }
+      const blur = (12 + halo.v * 18).toFixed(1);
+      el.style.borderColor = `hsl(var(--accent) / ${(0.28 + halo.v * 0.48).toFixed(3)})`;
+      el.style.boxShadow = `0 0 ${blur}px hsl(var(--accent) / ${(0.14 + halo.v * 0.28).toFixed(3)}), 0 0 0 1px hsl(var(--accent) / ${(0.18 + halo.v * 0.34).toFixed(3)})`;
+    };
+    const clearAllHalos = () => {
+      halo.v = 0;
+      applyHalo(brandRef.current);
+      applyHalo(roamCloneRef.current);
+    };
+
+    const unsub = subscribeWaveMilestones((ev) => {
+      const target = roamCloneRef.current ?? brandRef.current;
+      if (!target) return;
+      gsap.killTweensOf(halo);
+
+      if (ev.cancelled) {
+        gsap.to(halo, {
+          v: 0,
+          duration: 0.16,
+          ease: "power2.out",
+          onUpdate: () => {
+            applyHalo(brandRef.current);
+            applyHalo(roamCloneRef.current);
+          },
+          onComplete: clearAllHalos,
+        });
+        return;
+      }
+
+      if (ev.isComplete) {
+        gsap.to(halo, {
+          v: 1,
+          duration: 0.08,
+          ease: "power2.out",
+          onUpdate: () => applyHalo(target),
+          onComplete: () => {
+            gsap.to(halo, {
+              v: 0,
+              duration: 0.32,
+              ease: "power2.out",
+              onUpdate: () => applyHalo(target),
+              onComplete: clearAllHalos,
+            });
+          },
+        });
+        return;
+      }
+
+      const targetIntensity = Math.min(0.95, 0.24 + ev.fillRatio * 0.68);
+      gsap.to(halo, {
+        v: targetIntensity,
+        duration: 0.09,
+        ease: "power2.out",
+        onUpdate: () => applyHalo(target),
+      });
+    });
+
+    return () => {
+      unsub();
+      gsap.killTweensOf(halo);
+      clearAllHalos();
       brandPulseRef.current?.kill();
     };
+  }, [roamCloneRef]);
+
+  const triggerManualWaveFeedback = useCallback(() => {
+    unlockTactileAudio();
+    const enabled = hapticsEnabledRef.current;
+    const reducedMotion = isReducedMotionPreferred();
+    triggerHaptic("colorWave", { enabled, reducedMotion });
+    if (enabled && !reducedMotion) {
+      playTactileTick(0, false, { enabled, reducedMotion });
+      dispatchWaveMilestone({
+        fillRatio: 0,
+        isComplete: false,
+        durationMs: WAVE_OPENING_PULSE_MS,
+      });
+    }
   }, []);
 
   const handleBrandClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
     e.preventDefault();
 
+    triggerManualWaveFeedback();
     setIsOpen(false);
     onBrandActivated();
     const target = brandRef.current ?? e.currentTarget;
@@ -262,29 +375,13 @@ export function MorphingGlassNavbar() {
     triggerOverlayWave({
       x: rect.left + rect.width * 0.42,
       y: rect.top + rect.height * 0.5,
+      source: "manual",
     });
 
-    // Tactile GSAP micro-pulse (0.96 -> 1.03 -> 1 over 0.3s) + subtle accent glow
-    // Drive CSS variable glow via a numeric proxy so GSAP never parses hsl(var(...)) strings
+    // Tactile GSAP micro-press scale (0.96 -> 1.03 -> 1 over 0.3s); halo glow is driven synchronously by canvas milestones
     brandPulseRef.current?.kill();
-    const glow = { v: 0 };
-    const applyGlow = () => {
-      if (glow.v <= 0.01) {
-        target.style.boxShadow = "";
-        target.style.textShadow = "";
-        return;
-      }
-      const blur = (24 * glow.v).toFixed(1);
-      const textBlur = (14 * glow.v).toFixed(1);
-      target.style.boxShadow = `0 0 ${blur}px hsl(var(--accent) / ${(0.36 * glow.v).toFixed(3)}), 0 0 0 1px hsl(var(--accent) / ${(0.45 * glow.v).toFixed(3)})`;
-      target.style.textShadow = `0 0 ${textBlur}px hsl(var(--accent) / ${(0.42 * glow.v).toFixed(3)})`;
-    };
-
     const tl = gsap.timeline({
-      onUpdate: applyGlow,
       onComplete: () => {
-        glow.v = 0;
-        applyGlow();
         gsap.set(target, { clearProps: "transform" });
       },
     });
@@ -293,15 +390,6 @@ export function MorphingGlassNavbar() {
       duration: 0.08,
       ease: "power2.out",
     })
-      .to(
-        glow,
-        {
-          v: 1,
-          duration: 0.14,
-          ease: "power2.out",
-        },
-        0.04,
-      )
       .to(
         target,
         {
@@ -319,15 +407,6 @@ export function MorphingGlassNavbar() {
           ease: "power2.inOut",
         },
         0.19,
-      )
-      .to(
-        glow,
-        {
-          v: 0,
-          duration: 0.16,
-          ease: "power2.out",
-        },
-        0.18,
       );
     brandPulseRef.current = tl;
   };
@@ -380,7 +459,10 @@ export function MorphingGlassNavbar() {
           >
             <button
               type="button"
-              onClick={toggleMode}
+              onClick={() => {
+                triggerHaptic("micro");
+                toggleMode();
+              }}
               data-testid="mode-toggle-btn"
               aria-label={
                 mounted
@@ -389,7 +471,7 @@ export function MorphingGlassNavbar() {
                     : "Switch to dark mode"
                   : "Toggle color mode"
               }
-              className="glass-nav group flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full text-ink/85 transition-transform duration-150 hover:scale-[1.04] hover:text-ink active:scale-[0.96] sm:h-12 sm:w-12"
+              className="tactile-press glass-nav group flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full text-ink/85 transition-transform duration-150 hover:scale-[1.04] hover:text-ink sm:h-12 sm:w-12"
             >
               {mounted && mode === "light" ? (
                 <Moon
@@ -482,7 +564,7 @@ export function MorphingGlassNavbar() {
                           onMouseEnter={() => setHoveredHref(item.href)}
                           onFocus={() => setHoveredHref(item.href)}
                           onClick={() => setIsOpen(false)}
-                          className={`group relative z-10 flex h-9 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors duration-150 whitespace-nowrap shrink-0 ${
+                          className={`tactile-press group relative z-10 flex h-9 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors duration-150 whitespace-nowrap shrink-0 ${
                             active ? "text-ink font-semibold" : "text-ink/75 hover:text-ink"
                           }`}
                         >
@@ -578,7 +660,7 @@ export function MorphingGlassNavbar() {
                         tabIndex={isOpen ? 0 : -1}
                         aria-current={active ? "page" : undefined}
                         onClick={() => setIsOpen(false)}
-                        className={`flex min-h-[50px] items-center justify-between gap-3 rounded-2xl px-3.5 py-2 transition-colors duration-150 ${
+                        className={`tactile-press flex min-h-[50px] items-center justify-between gap-3 rounded-2xl px-3.5 py-2 transition-colors duration-150 ${
                           active
                             ? "bg-accent/14 text-ink ring-1 ring-accent/30"
                             : "text-ink/85 hover:bg-ink/5 hover:text-ink"
@@ -619,7 +701,10 @@ export function MorphingGlassNavbar() {
             ref={dialBtnRef}
             type="button"
             data-testid="nav-dial-trigger"
-            onClick={() => setIsOpen((prev) => !prev)}
+            onClick={() => {
+              triggerHaptic("micro");
+              setIsOpen((prev) => !prev);
+            }}
             onPointerMove={handleDialPointerMove}
             onPointerLeave={handleDialPointerLeave}
             aria-label={isOpen ? "Close navigation menu" : "Open navigation menu"}
@@ -627,7 +712,7 @@ export function MorphingGlassNavbar() {
             style={{
               transition: "transform 180ms cubic-bezier(0.16, 1, 0.3, 1)",
             }}
-            className="glass-nav relative z-20 flex h-[52px] w-[52px] cursor-pointer items-center justify-center rounded-full text-ink active:scale-95 focus-visible:outline-none"
+            className="tactile-press glass-nav relative z-20 flex h-[52px] w-[52px] cursor-pointer items-center justify-center rounded-full text-ink focus-visible:outline-none"
           >
             <span className="sr-only">{isOpen ? "Close menu" : "Open menu"}</span>
 
@@ -707,8 +792,9 @@ export function MorphingGlassNavbar() {
         roamCloneRef={roamCloneRef}
         rippleBurst={rippleBurst}
         onCloneActivate={(origin) => {
+          triggerManualWaveFeedback();
           onBrandActivated();
-          triggerOverlayWave(origin);
+          triggerOverlayWave({ ...origin, source: "manual" });
         }}
       />
     </header>
