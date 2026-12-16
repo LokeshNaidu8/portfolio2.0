@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { Code2 } from "lucide-react";
 import {
+  computeDampFactor,
   getThreeRenderProfile,
   readBrowserPerformanceTier,
   shouldSkipFrame,
@@ -709,32 +710,43 @@ export function DevWorkstationScene() {
     const raycaster = new THREE.Raycaster();
     const ndcPointer = new THREE.Vector2();
     let pointerDownPos = { x: 0, y: 0 };
-
-    const updateNdc = (clientX: number, clientY: number) => {
-      const rect = renderer.domElement.getBoundingClientRect();
-      ndcPointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
-      ndcPointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    let cachedCanvasRect: DOMRect | null = null;
+    const readCanvasRect = () => {
+      if (!cachedCanvasRect) {
+        cachedCanvasRect = renderer.domElement.getBoundingClientRect();
+      }
+      return cachedCanvasRect;
     };
 
-    const isHittingDesktop = (clientX: number, clientY: number) => {
-      updateNdc(clientX, clientY);
+    const updateNdc = (clientX: number, clientY: number, rect: DOMRect) => {
+      ndcPointer.x = ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+      ndcPointer.y = -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+    };
+
+    const isHittingDesktop = (clientX: number, clientY: number, rect: DOMRect) => {
+      updateNdc(clientX, clientY, rect);
       raycaster.setFromCamera(ndcPointer, camera);
       return raycaster.intersectObjects(clickableDesktopTargets, false).length > 0;
     };
 
+    const onPointerEnter = () => {
+      cachedCanvasRect = renderer.domElement.getBoundingClientRect();
+    };
+
     const onPointerDown = (e: PointerEvent) => {
       pointerDownPos = { x: e.clientX, y: e.clientY };
+      cachedCanvasRect = renderer.domElement.getBoundingClientRect();
       wakeRender();
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      const rect = renderer.domElement.getBoundingClientRect();
-      pointerRef.current.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      pointerRef.current.y = ((e.clientY - rect.top) / rect.height) * 2 - 1;
+      const rect = readCanvasRect();
+      pointerRef.current.x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+      pointerRef.current.y = ((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 - 1;
       wakeRender();
 
       if (zoomedRef.current || performance.now() - lastScrollAt < 120) return;
-      const hit = isHittingDesktop(e.clientX, e.clientY);
+      const hit = isHittingDesktop(e.clientX, e.clientY, rect);
       if (hit !== hoveredMonitorRef.current) {
         hoveredMonitorRef.current = hit;
         setMonitorHovered(hit);
@@ -747,7 +759,7 @@ export function DevWorkstationScene() {
       const dx = e.clientX - pointerDownPos.x;
       const dy = e.clientY - pointerDownPos.y;
       if (Math.hypot(dx, dy) > 8) return; // Ignore orbit drag
-      if (isHittingDesktop(e.clientX, e.clientY)) {
+      if (isHittingDesktop(e.clientX, e.clientY, readCanvasRect())) {
         openResumeZoomRef.current();
       }
     };
@@ -763,6 +775,7 @@ export function DevWorkstationScene() {
     };
 
     renderer.domElement.style.cursor = "grab";
+    renderer.domElement.addEventListener("pointerenter", onPointerEnter, { passive: true });
     renderer.domElement.addEventListener("pointerdown", onPointerDown, { passive: true });
     renderer.domElement.addEventListener("pointermove", onPointerMove, { passive: true });
     renderer.domElement.addEventListener("pointerup", onPointerUp, { passive: true });
@@ -771,6 +784,7 @@ export function DevWorkstationScene() {
     // Responsive ResizeObserver
     const resizeObserver = new ResizeObserver(() => {
       if (!container) return;
+      cachedCanvasRect = null;
       const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
       camera.aspect = w / h;
@@ -848,6 +862,7 @@ export function DevWorkstationScene() {
 
     const onWindowScroll = () => {
       lastScrollAt = performance.now();
+      cachedCanvasRect = null;
     };
     window.addEventListener("scroll", onWindowScroll, { passive: true });
 
@@ -905,7 +920,13 @@ export function DevWorkstationScene() {
         return;
       }
 
-      const t = clock.getElapsedTime();
+      const dt = Math.min(0.05, Math.max(0.001, clock.getDelta()));
+      const t = clock.elapsedTime;
+      const deskFactor = computeDampFactor(7, dt);
+      const zoomFactor = computeDampFactor(7.5, dt);
+      const unzoomFactor = computeDampFactor(6.5, dt);
+      const lightFactor = computeDampFactor(7.5, dt);
+      const highlightFactor = computeDampFactor(9.5, dt);
 
       // Desk subtle parallax when exploring, locks dead-on facing the user when zoomed into the desktop
       const targetDeskRotY = isZoomed ? 0 : -0.18 + pointerRef.current.x * 0.14;
@@ -913,20 +934,20 @@ export function DevWorkstationScene() {
       const deskDelta =
         Math.abs(targetDeskRotY - deskGroup.rotation.y) +
         Math.abs(targetDeskRotX - deskGroup.rotation.x);
-      deskGroup.rotation.y += (targetDeskRotY - deskGroup.rotation.y) * 0.11;
-      deskGroup.rotation.x += (targetDeskRotX - deskGroup.rotation.x) * 0.11;
+      deskGroup.rotation.y += (targetDeskRotY - deskGroup.rotation.y) * deskFactor;
+      deskGroup.rotation.x += (targetDeskRotX - deskGroup.rotation.x) * deskFactor;
 
       prevCamPos.copy(camera.position);
       if (isZoomed) {
         controls.enabled = false;
-        camera.position.lerp(zoomCamPos, 0.12);
-        controls.target.lerp(zoomTarget, 0.12);
+        camera.position.lerp(zoomCamPos, zoomFactor);
+        controls.target.lerp(zoomTarget, zoomFactor);
         camera.lookAt(controls.target);
         wasZoomed = true;
       } else {
         if (wasZoomed) {
-          camera.position.lerp(defaultCamPos, 0.1);
-          controls.target.lerp(defaultTarget, 0.1);
+          camera.position.lerp(defaultCamPos, unzoomFactor);
+          controls.target.lerp(defaultTarget, unzoomFactor);
           if (camera.position.distanceTo(defaultCamPos) < 0.06) {
             wasZoomed = false;
             controls.enabled = true;
@@ -956,16 +977,19 @@ export function DevWorkstationScene() {
         Math.abs(targetKey - keyLight.intensity) +
         Math.abs(targetHighlightOpacity - highlightFrameMat.opacity);
 
-      hemiLight.intensity += (targetHemi - hemiLight.intensity) * 0.12;
-      keyLight.intensity += (targetKey - keyLight.intensity) * 0.12;
-      deskLampLight.intensity += (targetLamp - deskLampLight.intensity) * 0.12;
-      rimLight.intensity += (targetRim - rimLight.intensity) * 0.12;
-      const nextPrimary = primaryScreenMat.color.r + (targetPrimaryBrightness - primaryScreenMat.color.r) * 0.12;
+      hemiLight.intensity += (targetHemi - hemiLight.intensity) * lightFactor;
+      keyLight.intensity += (targetKey - keyLight.intensity) * lightFactor;
+      deskLampLight.intensity += (targetLamp - deskLampLight.intensity) * lightFactor;
+      rimLight.intensity += (targetRim - rimLight.intensity) * lightFactor;
+      const nextPrimary =
+        primaryScreenMat.color.r + (targetPrimaryBrightness - primaryScreenMat.color.r) * lightFactor;
       primaryScreenMat.color.setScalar(nextPrimary);
       const nextSecondary =
-        secondaryScreenMat.color.r + (targetSecondaryBrightness - secondaryScreenMat.color.r) * 0.12;
+        secondaryScreenMat.color.r +
+        (targetSecondaryBrightness - secondaryScreenMat.color.r) * lightFactor;
       secondaryScreenMat.color.setScalar(nextSecondary);
-      highlightFrameMat.opacity += (targetHighlightOpacity - highlightFrameMat.opacity) * 0.15;
+      highlightFrameMat.opacity +=
+        (targetHighlightOpacity - highlightFrameMat.opacity) * highlightFactor;
 
       renderer.render(scene, camera);
       lastRenderAt = now;
@@ -998,6 +1022,7 @@ export function DevWorkstationScene() {
       controls.removeEventListener("end", onControlsEnd);
       controls.dispose();
       renderer.domElement.removeEventListener("webglcontextlost", onContextLost);
+      renderer.domElement.removeEventListener("pointerenter", onPointerEnter);
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
       renderer.domElement.removeEventListener("pointermove", onPointerMove);
       renderer.domElement.removeEventListener("pointerup", onPointerUp);

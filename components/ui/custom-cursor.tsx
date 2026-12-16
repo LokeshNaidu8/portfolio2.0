@@ -125,11 +125,10 @@ export function CustomCursor() {
     const waveRipple = { scaleBump: 0, glow: 0 };
     const syncCursorWaveGlow = () => {
       if (waveRipple.glow <= 0.02) {
-        ringSurfaceEl.style.boxShadow = "";
+        ringSurfaceEl.style.borderColor = "";
         return;
       }
-      const spread = (8 + waveRipple.glow * 12).toFixed(1);
-      ringSurfaceEl.style.boxShadow = `0 0 ${spread}px hsl(var(--ui-accent) / ${(waveRipple.glow * 0.34).toFixed(3)})`;
+      ringSurfaceEl.style.borderColor = `hsl(var(--ui-accent) / ${(0.45 + waveRipple.glow * 0.45).toFixed(3)})`;
     };
     const unsubWave = subscribeWaveMilestones((ev) => {
       gsap.killTweensOf(waveRipple);
@@ -372,14 +371,15 @@ export function CustomCursor() {
 
     // Velocity stretch + geometric highlight rotation + subtle breathing loop synced to GSAP ticker
     const tick = (_time: number, deltaTime: number) => {
-      if (!visible) return;
+      if (!visible || document.hidden) return;
 
-      const dtSec = Math.min(0.05, deltaTime / 1000);
+      const dtSec = Math.min(0.05, Math.max(0.0005, deltaTime / 1000));
       const now = performance.now();
 
       if (now - lastMoveTime > 42) {
-        rawVx *= 0.76;
-        rawVy *= 0.76;
+        const decay = Math.exp(-16.5 * dtSec);
+        rawVx *= decay;
+        rawVy *= decay;
         if (Math.abs(rawVx) < 0.08) rawVx = 0;
         if (Math.abs(rawVy) < 0.08) rawVy = 0;
       }
@@ -465,7 +465,7 @@ export function CustomCursor() {
     return () => {
       resetSpinRef.current = null;
       unsubWave();
-      ringSurfaceEl.style.boxShadow = "";
+      ringSurfaceEl.style.borderColor = "";
       gsap.ticker.remove(tick);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerdown", onNonMousePointerDown, true);

@@ -66,6 +66,10 @@ export function MorphingGlassNavbar() {
   const deckRef = useRef<HTMLElement>(null);
   const dialBtnRef = useRef<HTMLButtonElement>(null);
   const brandRef = useRef<HTMLAnchorElement>(null);
+  const brandHaloRef = useRef<HTMLSpanElement>(null);
+  const brandOriginCacheRef = useRef<{ x: number; y: number } | null>(null);
+  const dialCenterCacheRef = useRef<{ cx: number; cy: number } | null>(null);
+  const deckOriginCacheRef = useRef<{ left: number; top: number } | null>(null);
   const brandPulseRef = useRef<gsap.core.Timeline | null>(null);
   const ringProgressRef = useRef<SVGCircleElement>(null);
   const itemRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -110,6 +114,33 @@ export function MorphingGlassNavbar() {
     if (!isDesktop) return;
     syncVernierSlider(hoveredHref ?? activeRoute.href);
   }, [activeRoute.href, hoveredHref, isDesktop, isOpen, syncVernierSlider]);
+
+  // Cache fixed navbar geometry on mount, resize, and menu toggle so click/pointermove never reflows
+  useEffect(() => {
+    const refreshNavbarRects = () => {
+      if (brandRef.current) {
+        const bRect = brandRef.current.getBoundingClientRect();
+        brandOriginCacheRef.current = {
+          x: bRect.left + bRect.width * 0.42,
+          y: bRect.top + bRect.height * 0.5,
+        };
+      }
+      if (dialBtnRef.current) {
+        const dRect = dialBtnRef.current.getBoundingClientRect();
+        dialCenterCacheRef.current = {
+          cx: dRect.left + dRect.width / 2,
+          cy: dRect.top + dRect.height / 2,
+        };
+      }
+      if (deckRef.current) {
+        const kRect = deckRef.current.getBoundingClientRect();
+        deckOriginCacheRef.current = { left: kRect.left, top: kRect.top };
+      }
+    };
+    refreshNavbarRects();
+    window.addEventListener("resize", refreshNavbarRects, { passive: true });
+    return () => window.removeEventListener("resize", refreshNavbarRects);
+  }, [isOpen, isDesktop]);
 
   // Track desktop vs mobile breakpoint with a single cached matchMedia listener
   useEffect(() => {
@@ -225,24 +256,34 @@ export function MorphingGlassNavbar() {
     return () => window.removeEventListener("pointerdown", onPointerDown);
   }, [isOpen]);
 
-  // Direct DOM pointer spotlight inside desktop deck (zero React re-renders)
+  // Direct DOM pointer spotlight inside desktop deck (uses cached deck origin — zero reflow)
   const handleDeckPointerMove = (e: React.PointerEvent<HTMLElement>) => {
     const deck = deckRef.current;
     if (!deck) return;
-    const rect = deck.getBoundingClientRect();
-    deck.style.setProperty("--ui-mx", `${(e.clientX - rect.left).toFixed(1)}px`);
-    deck.style.setProperty("--ui-my", `${(e.clientY - rect.top).toFixed(1)}px`);
+    let origin = deckOriginCacheRef.current;
+    if (!origin) {
+      const rect = deck.getBoundingClientRect();
+      origin = { left: rect.left, top: rect.top };
+      deckOriginCacheRef.current = origin;
+    }
+    deck.style.setProperty("--ui-mx", `${(e.clientX - origin.left).toFixed(1)}px`);
+    deck.style.setProperty("--ui-my", `${(e.clientY - origin.top).toFixed(1)}px`);
   };
 
-  // Tactile magnetic pull on desktop scroll-dial button
+  // Tactile magnetic pull on desktop scroll-dial button (uses cached center — zero reflow)
   const handleDialPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (!isDesktopRef.current || !dialBtnRef.current) return;
-    const rect = dialBtnRef.current.getBoundingClientRect();
+    let center = dialCenterCacheRef.current;
+    if (!center) {
+      const rect = dialBtnRef.current.getBoundingClientRect();
+      center = { cx: rect.left + rect.width / 2, cy: rect.top + rect.height / 2 };
+      dialCenterCacheRef.current = center;
+    }
     const { x, y } = computeMagneticOffset(
       e.clientX,
       e.clientY,
-      rect.left + rect.width / 2,
-      rect.top + rect.height / 2,
+      center.cx,
+      center.cy,
       5,
     );
     dialBtnRef.current.style.transform = `translate3d(${x}px, ${y}px, 0)`;
@@ -278,14 +319,18 @@ export function MorphingGlassNavbar() {
     const halo = { v: 0 };
     const applyHalo = (el: HTMLElement | null) => {
       if (!el) return;
+      const isNavbarPill = el === brandRef.current;
       if (halo.v <= 0.01) {
-        el.style.boxShadow = "";
         el.style.borderColor = "";
+        if (isNavbarPill && brandHaloRef.current) {
+          brandHaloRef.current.style.opacity = "0";
+        }
         return;
       }
-      const blur = (12 + halo.v * 18).toFixed(1);
       el.style.borderColor = `hsl(var(--ui-accent) / ${(0.28 + halo.v * 0.48).toFixed(3)})`;
-      el.style.boxShadow = `0 0 ${blur}px hsl(var(--ui-accent) / ${(0.14 + halo.v * 0.28).toFixed(3)}), 0 0 0 1px hsl(var(--ui-accent) / ${(0.18 + halo.v * 0.34).toFixed(3)})`;
+      if (isNavbarPill && brandHaloRef.current) {
+        brandHaloRef.current.style.opacity = Math.min(1, halo.v).toFixed(3);
+      }
     };
     const clearAllHalos = () => {
       halo.v = 0;
@@ -371,10 +416,18 @@ export function MorphingGlassNavbar() {
     setIsOpen(false);
     onBrandActivated();
     const target = brandRef.current ?? e.currentTarget;
-    const rect = target.getBoundingClientRect();
+    let origin = brandOriginCacheRef.current;
+    if (!origin) {
+      const rect = target.getBoundingClientRect();
+      origin = {
+        x: rect.left + rect.width * 0.42,
+        y: rect.top + rect.height * 0.5,
+      };
+      brandOriginCacheRef.current = origin;
+    }
     triggerOverlayWave({
-      x: rect.left + rect.width * 0.42,
-      y: rect.top + rect.height * 0.5,
+      x: origin.x,
+      y: origin.y,
       source: "manual",
     });
 
@@ -430,6 +483,15 @@ export function MorphingGlassNavbar() {
               isRoaming ? "pointer-events-none border-dashed opacity-25" : ""
             }`}
           >
+            <span
+              ref={brandHaloRef}
+              aria-hidden="true"
+              style={{
+                opacity: 0,
+                boxShadow: "0 0 22px hsl(var(--ui-accent) / 0.38), 0 0 0 1px hsl(var(--ui-accent) / 0.45)",
+              }}
+              className="pointer-events-none absolute -inset-px rounded-full will-change-[opacity]"
+            />
             {rippleBurst && rippleBurst.target === "navbar" && (
               <span
                 key={rippleBurst.id}

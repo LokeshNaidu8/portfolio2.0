@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  applyDamp,
+  computeCanvasPixelRatio,
+  computeDampFactor,
   detectPerformanceTier,
   getThreeRenderProfile,
   shouldEnableSmoothWheel,
@@ -105,4 +108,57 @@ test("shouldSkipFrame paces ambient draws while scrolling but never blocks inter
     }),
     false,
   );
+});
+
+test("computeCanvasPixelRatio caps low-end devices at 1 and high-end displays at 1.5", () => {
+  assert.equal(
+    computeCanvasPixelRatio({
+      isSoftwareGl: false,
+      hardwareConcurrency: 4,
+      deviceMemory: 8,
+      devicePixelRatio: 2,
+    }),
+    1,
+  );
+  assert.equal(
+    computeCanvasPixelRatio({
+      isSoftwareGl: false,
+      hardwareConcurrency: 8,
+      deviceMemory: 4,
+      devicePixelRatio: 3,
+    }),
+    1,
+  );
+  assert.equal(
+    computeCanvasPixelRatio({
+      isSoftwareGl: false,
+      hardwareConcurrency: 8,
+      deviceMemory: 8,
+      isCoarsePointer: true,
+      viewportWidth: 390,
+      devicePixelRatio: 3,
+    }),
+    1.25,
+  );
+  assert.equal(
+    computeCanvasPixelRatio({
+      isSoftwareGl: false,
+      hardwareConcurrency: 12,
+      deviceMemory: 16,
+      devicePixelRatio: 2.5,
+    }),
+    1.5,
+  );
+});
+
+test("computeDampFactor and applyDamp remain frame-rate independent between 60Hz and 90Hz", () => {
+  // 3 steps of 60Hz (50ms) vs 4.5 steps -> compare equal elapsed 1/3s (20 frames @ 60Hz vs 30 frames @ 90Hz)
+  let val60 = 0;
+  for (let i = 0; i < 20; i++) val60 = applyDamp(val60, 1, 8, 1 / 60);
+
+  let val90 = 0;
+  for (let i = 0; i < 30; i++) val90 = applyDamp(val90, 1, 8, 1 / 90);
+
+  assert.ok(Math.abs(val60 - val90) < 0.002);
+  assert.ok(computeDampFactor(10, 0.016) > 0 && computeDampFactor(10, 0.016) < 1);
 });

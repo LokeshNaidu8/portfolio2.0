@@ -844,11 +844,19 @@ export function ChaiTapriScene({
     const plaqueMeshes = plaques.map((p) => p.mesh);
     let hoveredTierId: string | null = null;
     let pointerDownPos = { x: 0, y: 0 };
+    let cachedCanvasRect: DOMRect | null = null;
+
+    const readCanvasRect = () => {
+      if (!cachedCanvasRect) {
+        cachedCanvasRect = renderer.domElement.getBoundingClientRect();
+      }
+      return cachedCanvasRect;
+    };
 
     const pickPlaque = (clientX: number, clientY: number) => {
-      const rect = renderer.domElement.getBoundingClientRect();
-      pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
-      pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      const rect = readCanvasRect();
+      pointerNdc.x = ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+      pointerNdc.y = -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
       raycaster.setFromCamera(pointerNdc, camera);
       const hits = raycaster.intersectObjects(plaqueMeshes, false);
       return hits.length > 0 ? (hits[0].object.userData.tierId as string) : null;
@@ -860,6 +868,9 @@ export function ChaiTapriScene({
     let isDocHidden = document.hidden;
     let loopScheduled = false;
 
+    const onPointerEnter = () => {
+      cachedCanvasRect = renderer.domElement.getBoundingClientRect();
+    };
     const onPointerMove = (ev: PointerEvent) => {
       if (performance.now() - lastScrollAt < 120) return;
       hoveredTierId = pickPlaque(ev.clientX, ev.clientY);
@@ -867,6 +878,7 @@ export function ChaiTapriScene({
     };
     const onPointerDown = (ev: PointerEvent) => {
       pointerDownPos = { x: ev.clientX, y: ev.clientY };
+      cachedCanvasRect = renderer.domElement.getBoundingClientRect();
     };
     const onPointerUp = (ev: PointerEvent) => {
       const moved = Math.hypot(ev.clientX - pointerDownPos.x, ev.clientY - pointerDownPos.y);
@@ -878,12 +890,14 @@ export function ChaiTapriScene({
       }
     };
 
+    renderer.domElement.addEventListener("pointerenter", onPointerEnter, { passive: true });
     renderer.domElement.addEventListener("pointermove", onPointerMove, { passive: true });
     renderer.domElement.addEventListener("pointerdown", onPointerDown, { passive: true });
     renderer.domElement.addEventListener("pointerup", onPointerUp, { passive: true });
 
     const resizeObserver = new ResizeObserver(() => {
       if (!container) return;
+      cachedCanvasRect = null;
       const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
       camera.aspect = w / h;
@@ -945,6 +959,7 @@ export function ChaiTapriScene({
 
     const onWindowScroll = () => {
       lastScrollAt = performance.now();
+      cachedCanvasRect = null;
     };
     window.addEventListener("scroll", onWindowScroll, { passive: true });
 
@@ -1336,6 +1351,7 @@ export function ChaiTapriScene({
       resizeObserver.disconnect();
       controls.removeEventListener("start", onControlsStart);
       controls.removeEventListener("end", onControlsEnd);
+      renderer.domElement.removeEventListener("pointerenter", onPointerEnter);
       renderer.domElement.removeEventListener("pointermove", onPointerMove);
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
       renderer.domElement.removeEventListener("pointerup", onPointerUp);

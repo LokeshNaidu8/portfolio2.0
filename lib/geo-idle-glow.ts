@@ -190,7 +190,7 @@ export function stepIdleGlowSystem(
   system: IdleGlowSystem,
   dt: number,
   isIdle: boolean,
-  candidateIndices: readonly number[],
+  candidateIndices: ArrayLike<number>,
   config: IdleGlowConfig,
   rng: () => number = Math.random,
 ): void {
@@ -276,4 +276,30 @@ export function buildIdleIntensityMap(system: IdleGlowSystem): Map<number, IdleG
     }
   }
   return map;
+}
+
+/**
+ * Zero-allocation variant for hot canvas animation loops: writes peak idle glow
+ * intensities directly into a caller-owned `Float32Array` indexed by tile/node/ring ID
+ * and returns `{ maxGlow, activeSparkRefCount }`.
+ */
+export function fillIdleIntensityArray(
+  system: IdleGlowSystem,
+  outIntensities: Float32Array,
+  outAngles?: Float32Array,
+): number {
+  outIntensities.fill(0);
+  let maxGlow = 0;
+  for (let i = 0; i < system.sparks.length; i++) {
+    const s = system.sparks[i];
+    if (s.index < 0 || s.index >= outIntensities.length) continue;
+    const intensity = evaluateSparkIntensity(s);
+    if (intensity <= 0.002) continue;
+    if (intensity > outIntensities[s.index]) {
+      outIntensities[s.index] = intensity;
+      if (outAngles) outAngles[s.index] = s.angle;
+      if (intensity > maxGlow) maxGlow = intensity;
+    }
+  }
+  return maxGlow;
 }

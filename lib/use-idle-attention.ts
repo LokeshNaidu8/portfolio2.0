@@ -194,12 +194,27 @@ export function useIdleAttention({
   const accentCursorRef = useRef(0);
   const seqRef = useRef(0);
 
-  // Live roam tracking so consecutive beats can chain smoothly from wherever the pill sits
+  // Live roam tracking & cached pill origin (zero mid-animation getBoundingClientRect reflows)
+  const cachedTargetOriginRef = useRef<PillRectLike | null>(null);
   const roamOriginRef = useRef<PillRectLike | null>(null);
   const roamOffsetRef = useRef<Offset2D>({ dx: 0, dy: 0 });
   const isRoamingRef = useRef(false);
   const isReturningRef = useRef(false);
   const pendingRoamActionRef = useRef<(() => void) | null>(null);
+
+  const measureAndCacheOrigin = useCallback((): PillRectLike | null => {
+    const target = targetRef.current;
+    if (!target) return cachedTargetOriginRef.current;
+    const rect = target.getBoundingClientRect();
+    const origin: PillRectLike = {
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
+    };
+    cachedTargetOriginRef.current = origin;
+    return origin;
+  }, [targetRef]);
 
   useEffect(() => {
     onTriggerWaveRef.current = onTriggerWave;
@@ -469,15 +484,8 @@ export function useIdleAttention({
         onReady(roamCloneRef.current, roamOriginRef.current);
         return;
       }
-      const target = targetRef.current;
-      if (!target) return;
-      const rect = target.getBoundingClientRect();
-      const origin: PillRectLike = {
-        left: rect.left,
-        top: rect.top,
-        width: rect.width,
-        height: rect.height,
-      };
+      const origin = cachedTargetOriginRef.current ?? measureAndCacheOrigin();
+      if (!origin) return;
       roamOriginRef.current = origin;
       roamOffsetRef.current = { dx: 0, dy: 0 };
       isRoamingRef.current = true;
@@ -495,7 +503,7 @@ export function useIdleAttention({
         height: origin.height,
       });
     },
-    [targetRef],
+    [measureAndCacheOrigin],
   );
 
   // Invoke pending roam callback on the very next frame after portal clone mounts
@@ -634,7 +642,7 @@ export function useIdleAttention({
         return;
       }
 
-      // 5. PLAYFUL MINI-DANCE & TEXT/BORDER COLOR SHIFT (pill background fill UNCHANGED!)
+      // 5. PLAYFUL MINI-DANCE & TEXT/BORDER COLOR SHIFT (pure transform + border/text color, zero blur repaint)
       if (move === "mini-dance") {
         const activeEl = isRoamingRef.current && roamCloneRef.current ? roamCloneRef.current : target;
         const baseX = isRoamingRef.current ? roamOffsetRef.current.dx : 0;
@@ -651,7 +659,6 @@ export function useIdleAttention({
             scaleY: 1.06,
             color: ATTENTION_ACCENT_PALETTE[0],
             borderColor: ATTENTION_ACCENT_PALETTE[0],
-            boxShadow: `0 0 20px ${ATTENTION_ACCENT_PALETTE[0]}44, 0 0 0 1px ${ATTENTION_ACCENT_PALETTE[0]}66`,
             duration: 0.24,
             ease: "sine.out",
           })
@@ -663,7 +670,6 @@ export function useIdleAttention({
             scaleY: 0.95,
             color: ATTENTION_ACCENT_PALETTE[1],
             borderColor: ATTENTION_ACCENT_PALETTE[1],
-            boxShadow: `0 0 20px ${ATTENTION_ACCENT_PALETTE[1]}44, 0 0 0 1px ${ATTENTION_ACCENT_PALETTE[1]}66`,
             duration: 0.2,
             ease: "sine.inOut",
           })
@@ -675,7 +681,6 @@ export function useIdleAttention({
             scaleY: 1.06,
             color: ATTENTION_ACCENT_PALETTE[2],
             borderColor: ATTENTION_ACCENT_PALETTE[2],
-            boxShadow: `0 0 20px ${ATTENTION_ACCENT_PALETTE[2]}44, 0 0 0 1px ${ATTENTION_ACCENT_PALETTE[2]}66`,
             duration: 0.24,
             ease: "sine.out",
           })
@@ -687,7 +692,6 @@ export function useIdleAttention({
             scaleY: 0.98,
             color: ATTENTION_ACCENT_PALETTE[3],
             borderColor: ATTENTION_ACCENT_PALETTE[3],
-            boxShadow: `0 0 20px ${ATTENTION_ACCENT_PALETTE[3]}44, 0 0 0 1px ${ATTENTION_ACCENT_PALETTE[3]}66`,
             duration: 0.22,
             ease: "sine.inOut",
           })
@@ -699,18 +703,15 @@ export function useIdleAttention({
             scaleY: 1,
             color: ATTENTION_ACCENT_PALETTE[4],
             borderColor: ATTENTION_ACCENT_PALETTE[4],
-            boxShadow: `0 0 18px ${ATTENTION_ACCENT_PALETTE[4]}3c, 0 0 0 1px ${ATTENTION_ACCENT_PALETTE[4]}5c`,
             duration: 0.24,
             ease: "back.out(1.35)",
           })
           .to(activeEl, {
             duration: 0.34,
             ease: "sine.out",
-            boxShadow: "0 0 0px transparent",
             onComplete: () => {
               activeEl.style.color = "";
               activeEl.style.borderColor = "";
-              activeEl.style.boxShadow = "";
             },
           });
 
@@ -718,27 +719,32 @@ export function useIdleAttention({
         return;
       }
 
-      // 6. SELF-PRESS DEMO + EXPANDING RIPPLE + COLORFUL BACKGROUND OVERLAY WAVE
+      // 6. SELF-PRESS DEMO + EXPANDING RIPPLE + COLORFUL BACKGROUND OVERLAY WAVE (cached origin — zero mid-animation reflow)
       if (move === "self-press-demo") {
         const usingRoam = isRoamingRef.current && Boolean(roamCloneRef.current);
         const activeEl = usingRoam ? roamCloneRef.current! : target;
         const accent = nextAccentColor();
+        const origin =
+          (usingRoam ? roamOriginRef.current : null) ??
+          cachedTargetOriginRef.current ??
+          measureAndCacheOrigin() ?? { left: 24, top: 18, width: 140, height: 48 };
+        const offset = usingRoam ? roamOffsetRef.current : { dx: 0, dy: 0 };
+        const waveOriginX = origin.left + offset.dx + origin.width * 0.5;
+        const waveOriginY = origin.top + offset.dy + origin.height * 0.5;
 
         const tl = gsap.timeline({ onComplete: () => completeBeat(usingRoam) });
         tl.to(activeEl, {
           scale: 0.9,
           color: accent,
           borderColor: accent,
-          boxShadow: `0 0 22px ${accent}52, 0 0 0 1.5px ${accent}80`,
           duration: 0.18,
           ease: "power2.in",
           onComplete: () => {
-            const rect = activeEl.getBoundingClientRect();
             triggerRipple(accent, usingRoam ? "roam" : "navbar");
             playInnerTextChoreography(activeEl, "period-and-idot-duet");
             onTriggerWaveRef.current({
-              x: rect.left + rect.width * 0.5,
-              y: rect.top + rect.height * 0.5,
+              x: waveOriginX,
+              y: waveOriginY,
               source: "auto-press",
             });
           },
@@ -748,11 +754,9 @@ export function useIdleAttention({
           .to(activeEl, {
             duration: 0.55,
             ease: "sine.out",
-            boxShadow: "0 0 0px transparent",
             onComplete: () => {
               activeEl.style.color = "";
               activeEl.style.borderColor = "";
-              activeEl.style.boxShadow = "";
             },
           });
         activeTimelineRef.current = tl;
@@ -1021,6 +1025,7 @@ export function useIdleAttention({
     },
     [
       ensureRoamCloneMounted,
+      measureAndCacheOrigin,
       nextAccentColor,
       playInnerTextChoreography,
       targetRef,
@@ -1110,8 +1115,8 @@ export function useIdleAttention({
       const cloneEl = roamCloneRef.current;
       gsap.killTweensOf(cloneEl);
 
-      // Measure live navbar home so even after scroll/resize it returns to the exact pixel
-      const liveHome = targetRef.current?.getBoundingClientRect();
+      // Use cached navbar origin to compute glide-back delta without forcing layout reflow mid-tween
+      const liveHome = cachedTargetOriginRef.current ?? targetRef.current?.getBoundingClientRect() ?? null;
       const origin = roamOriginRef.current;
       const homeDx = liveHome ? liveHome.left - origin.left : 0;
       const homeDy = liveHome ? liveHome.top - origin.top : 0;
@@ -1295,6 +1300,21 @@ export function useIdleAttention({
       }
     }, 1000);
 
+    measureAndCacheOrigin();
+    let originResizeTimer = 0;
+    const onOriginResize = () => {
+      window.clearTimeout(originResizeTimer);
+      originResizeTimer = window.setTimeout(() => {
+        if (!isRoamingRef.current) {
+          measureAndCacheOrigin();
+        }
+      }, 120);
+    };
+    window.addEventListener("resize", onOriginResize, { passive: true });
+    document.fonts?.ready?.then(() => {
+      if (!isRoamingRef.current) measureAndCacheOrigin();
+    });
+
     for (const evt of DIRECT_ACTIVITY_EVENTS) {
       window.addEventListener(evt, onDirectActivity, { passive: true });
     }
@@ -1305,6 +1325,8 @@ export function useIdleAttention({
 
     return () => {
       window.clearInterval(watchdogId);
+      window.clearTimeout(originResizeTimer);
+      window.removeEventListener("resize", onOriginResize);
       for (const evt of DIRECT_ACTIVITY_EVENTS) {
         window.removeEventListener(evt, onDirectActivity);
       }
@@ -1314,7 +1336,7 @@ export function useIdleAttention({
       document.removeEventListener("visibilitychange", onVisibilityChange);
       hardResetImmediate();
     };
-  }, [enabled, hardResetImmediate, interrupt, scheduleNextCycle]);
+  }, [enabled, hardResetImmediate, interrupt, measureAndCacheOrigin, scheduleNextCycle]);
 
   return {
     activeMove,

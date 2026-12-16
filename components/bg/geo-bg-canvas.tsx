@@ -22,9 +22,24 @@ import {
   type RgbTuple,
 } from "@/lib/geo-overlay";
 import {
+  ALPHA_BUCKET_COUNT,
+  buildPaletteColorTable,
+  createLinkedBucketPool,
+  createWaveDistanceCache,
+  ensureLinkedBucketCapacity,
+  HALO_BUCKET_COUNT,
+  prepareStaticWaveDistances,
+  pushToBucket,
+  quantizeBucket,
+  resetLinkedBucketPool,
+  RESTING_EDGE_BUCKETS,
+  sampleWavesFromCache,
+  TICK_BUCKET_COUNT,
+  type PaletteColorTable,
+} from "@/lib/geo-batch";
+import {
   createOverlayWave,
   enqueueWave,
-  evaluateWaveInfluence,
   MAX_CONCURRENT_WAVES,
   sampleActiveWaves,
   WAVE_END_PADDING,
@@ -43,8 +58,8 @@ import {
   type WaveHapticTracker,
 } from "@/lib/wave-haptics";
 import {
-  buildIdleIntensityMap,
   createIdleGlowSystem,
+  fillIdleIntensityArray,
   IDLE_DELAY_MS,
   OVERLAY_IDLE_CONFIGS,
   stepIdleGlowSystem,
@@ -59,38 +74,85 @@ import {
   sampleTouchSpotlightEnergy,
   stepTouchSpotlight,
 } from "@/lib/geo-touch";
+import { readAdaptiveCanvasPixelRatio } from "@/lib/perf-profile";
 
 interface CanvasPalette {
   accents: [RgbTuple, RgbTuple, RgbTuple];
   line: RgbTuple;
   ink: RgbTuple;
   isDark: boolean;
+  table: PaletteColorTable;
 }
 
 function readCanvasPalette(mode: "light" | "dark"): CanvasPalette {
   if (typeof window === "undefined") {
+    const accents: [RgbTuple, RgbTuple, RgbTuple] = [
+      { r: 34, g: 211, b: 238 },
+      { r: 245, g: 158, b: 11 },
+      { r: 217, g: 70, b: 239 },
+    ];
+    const line = { r: 64, g: 72, b: 92 };
+    const ink = { r: 242, g: 245, b: 249 };
+    const isDark = mode === "dark";
     return {
-      accents: [
-        { r: 34, g: 211, b: 238 },
-        { r: 245, g: 158, b: 11 },
-        { r: 217, g: 70, b: 239 },
-      ],
-      line: { r: 64, g: 72, b: 92 },
-      ink: { r: 242, g: 245, b: 249 },
-      isDark: mode === "dark",
+      accents,
+      line,
+      ink,
+      isDark,
+      table: buildPaletteColorTable(accents, ink, line, isDark),
     };
   }
   const styles = getComputedStyle(document.documentElement);
+  const accents: [RgbTuple, RgbTuple, RgbTuple] = [
+    hslTokenToRgb(styles.getPropertyValue("--ui-accent"), { r: 34, g: 211, b: 238 }),
+    hslTokenToRgb(styles.getPropertyValue("--ui-accent-2"), { r: 245, g: 158, b: 11 }),
+    hslTokenToRgb(styles.getPropertyValue("--ui-accent-3"), { r: 217, g: 70, b: 239 }),
+  ];
+  const line = hslTokenToRgb(styles.getPropertyValue("--ui-line"), { r: 64, g: 72, b: 92 });
+  const ink = hslTokenToRgb(styles.getPropertyValue("--ui-ink"), { r: 242, g: 245, b: 249 });
+  const isDark = mode === "dark";
   return {
-    accents: [
-      hslTokenToRgb(styles.getPropertyValue("--ui-accent"), { r: 34, g: 211, b: 238 }),
-      hslTokenToRgb(styles.getPropertyValue("--ui-accent-2"), { r: 245, g: 158, b: 11 }),
-      hslTokenToRgb(styles.getPropertyValue("--ui-accent-3"), { r: 217, g: 70, b: 239 }),
-    ],
-    line: hslTokenToRgb(styles.getPropertyValue("--ui-line"), { r: 64, g: 72, b: 92 }),
-    ink: hslTokenToRgb(styles.getPropertyValue("--ui-ink"), { r: 242, g: 245, b: 249 }),
-    isDark: mode === "dark",
+    accents,
+    line,
+    ink,
+    isDark,
+    table: buildPaletteColorTable(accents, ink, line, isDark),
   };
+}
+
+function createHaloSprite(
+  primary: RgbTuple,
+  secondary: RgbTuple,
+  size = 256,
+): HTMLCanvasElement {
+  const sprite = document.createElement("canvas");
+  sprite.width = size;
+  sprite.height = size;
+  const sctx = sprite.getContext("2d");
+  if (!sctx) return sprite;
+  const half = size * 0.5;
+  const grad = sctx.createRadialGradient(half, half, 4, half, half, half);
+  grad.addColorStop(0, rgba(primary, 1));
+  grad.addColorStop(0.46, rgba(secondary, 0.56));
+  grad.addColorStop(1, "rgba(0,0,0,0)");
+  sctx.fillStyle = grad;
+  sctx.fillRect(0, 0, size, size);
+  return sprite;
+}
+
+function createSingleBloomSprite(accent: RgbTuple, size = 96): HTMLCanvasElement {
+  const sprite = document.createElement("canvas");
+  sprite.width = size;
+  sprite.height = size;
+  const sctx = sprite.getContext("2d");
+  if (!sctx) return sprite;
+  const half = size * 0.5;
+  const grad = sctx.createRadialGradient(half, half, 2, half, half, half);
+  grad.addColorStop(0, rgba(accent, 1));
+  grad.addColorStop(1, "rgba(0,0,0,0)");
+  sctx.fillStyle = grad;
+  sctx.fillRect(0, 0, size, size);
+  return sprite;
 }
 
 /**
@@ -115,12 +177,14 @@ function GeoBgCanvasEngine() {
   hapticsEnabledRef.current = hapticsEnabled;
 
   const cancelWaveHapticsRef = useRef<((onlyNonOneShot?: boolean) => void) | null>(null);
+  const rebuildSpritesAndCacheRef = useRef<(() => void) | null>(null);
 
   const paletteRef = useRef<CanvasPalette>(readCanvasPalette(mode));
 
-  // Sync canvas colors immediately whenever the active theme or mode changes
+  // Sync canvas colors and pre-baked offscreen caches immediately whenever theme/mode changes
   useEffect(() => {
     paletteRef.current = readCanvasPalette(mode);
+    rebuildSpritesAndCacheRef.current?.();
   }, [mode, paletteRevision]);
 
   // Immediately stop hardware vibration if user disables haptics mid-wave
@@ -141,12 +205,199 @@ function GeoBgCanvasEngine() {
 
     let width = window.innerWidth;
     let height = window.innerHeight;
-    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let dpr = readAdaptiveCanvasPixelRatio(false);
+    let geometryEpoch = 1;
 
     let gridGeo: GridGeometry = buildModularGrid(width, height);
     let isoGeo: IsoGeometry = buildIsometricMesh(width, height);
     let constellationGeo: ConstellationGeometry = buildConstellation(width, height);
     let radialGeo: RadialGeometry = buildRadialCrosshairs(width, height);
+
+    // Pre-allocated offscreen static resting canvases (rebuilt only on resize or theme change)
+    const restingGridCanvas = document.createElement("canvas");
+    const restingIsoCanvas = document.createElement("canvas");
+    const restingRadialCanvas = document.createElement("canvas");
+    let restingGridSpanH = Math.max(1, height);
+    let restingIsoSpanH = Math.max(1, height);
+
+    // Pre-rendered spotlight & idle-bloom sprites (eliminates per-frame createRadialGradient)
+    let pointerHaloSprite: HTMLCanvasElement = createHaloSprite(
+      paletteRef.current.accents[1],
+      paletteRef.current.accents[0],
+    );
+    let touchHaloSprite: HTMLCanvasElement = createHaloSprite(
+      paletteRef.current.accents[0],
+      paletteRef.current.accents[1],
+    );
+    let idleBloomSprites: [HTMLCanvasElement, HTMLCanvasElement, HTMLCanvasElement] = [
+      createSingleBloomSprite(paletteRef.current.accents[0]),
+      createSingleBloomSprite(paletteRef.current.accents[1]),
+      createSingleBloomSprite(paletteRef.current.accents[2]),
+    ];
+
+    const rebuildRestingGridCache = () => {
+      const pal = paletteRef.current;
+      const wPx = Math.max(1, Math.floor(width * dpr));
+      const spanH = Math.max(height, gridGeo.totalHeight);
+      const hPx = Math.max(1, Math.floor(spanH * dpr));
+      restingGridSpanH = spanH;
+      if (restingGridCanvas.width !== wPx) restingGridCanvas.width = wPx;
+      if (restingGridCanvas.height !== hPx) restingGridCanvas.height = hPx;
+      const rctx = restingGridCanvas.getContext("2d");
+      if (!rctx) return;
+      rctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      rctx.clearRect(0, 0, width, spanH);
+      rctx.beginPath();
+      const cells = gridGeo.cells;
+      for (let i = 0; i < cells.length; i++) {
+        const c = cells[i];
+        rctx.rect((c.x | 0) + 0.5, (c.y | 0) + 0.5, c.w | 0, c.h | 0);
+      }
+      rctx.lineWidth = 1;
+      rctx.strokeStyle = pal.table.baseGridStroke;
+      rctx.stroke();
+    };
+
+    const rebuildRestingIsoCache = () => {
+      const pal = paletteRef.current;
+      const wPx = Math.max(1, Math.floor(width * dpr));
+      const spanH = Math.max(height + isoGeo.tileH, isoGeo.totalHeight);
+      const hPx = Math.max(1, Math.floor(spanH * dpr));
+      restingIsoSpanH = spanH;
+      if (restingIsoCanvas.width !== wPx) restingIsoCanvas.width = wPx;
+      if (restingIsoCanvas.height !== hPx) restingIsoCanvas.height = hPx;
+      const rctx = restingIsoCanvas.getContext("2d");
+      if (!rctx) return;
+      rctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      rctx.clearRect(0, 0, width, spanH);
+      rctx.beginPath();
+      const diamonds = isoGeo.diamonds;
+      for (let i = 0; i < diamonds.length; i++) {
+        const d = diamonds[i];
+        const cy = d.cy;
+        rctx.moveTo(d.cx, cy - d.halfH);
+        rctx.lineTo(d.cx + d.halfW, cy);
+        rctx.lineTo(d.cx, cy + d.halfH);
+        rctx.lineTo(d.cx - d.halfW, cy);
+        rctx.closePath();
+        if (d.hasSpine) {
+          rctx.moveTo(d.cx, cy - d.halfH);
+          rctx.lineTo(d.cx, cy + d.halfH);
+        }
+      }
+      rctx.lineWidth = 1;
+      rctx.strokeStyle = pal.table.baseIsoStroke;
+      rctx.stroke();
+    };
+
+    const rebuildRestingRadialCache = () => {
+      const pal = paletteRef.current;
+      const wPx = Math.max(1, Math.floor(width * dpr));
+      const hPx = Math.max(1, Math.floor(height * dpr));
+      if (restingRadialCanvas.width !== wPx) restingRadialCanvas.width = wPx;
+      if (restingRadialCanvas.height !== hPx) restingRadialCanvas.height = hPx;
+      const rctx = restingRadialCanvas.getContext("2d");
+      if (!rctx) return;
+      rctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      rctx.clearRect(0, 0, width, height);
+      rctx.beginPath();
+      rctx.moveTo(0, Math.round(radialGeo.centerY) + 0.5);
+      rctx.lineTo(width, Math.round(radialGeo.centerY) + 0.5);
+      rctx.moveTo(Math.round(radialGeo.centerX) + 0.5, 0);
+      rctx.lineTo(Math.round(radialGeo.centerX) + 0.5, height);
+      rctx.lineWidth = 1;
+      rctx.strokeStyle = pal.table.baseCrosshairStroke;
+      rctx.stroke();
+    };
+
+    const rebuildAllCaches = () => {
+      const pal = paletteRef.current;
+      pointerHaloSprite = createHaloSprite(pal.accents[1], pal.accents[0]);
+      touchHaloSprite = createHaloSprite(pal.accents[0], pal.accents[1]);
+      idleBloomSprites = [
+        createSingleBloomSprite(pal.accents[0]),
+        createSingleBloomSprite(pal.accents[1]),
+        createSingleBloomSprite(pal.accents[2]),
+      ];
+      rebuildRestingGridCache();
+      rebuildRestingIsoCache();
+      rebuildRestingRadialCache();
+    };
+
+    rebuildSpritesAndCacheRef.current = rebuildAllCaches;
+
+    // Pre-allocated typed scratch buffers & linked-bucket pools (zero per-frame heap allocations)
+    const fillPool = createLinkedBucketPool(3 * ALPHA_BUCKET_COUNT, 512);
+    const borderPool = createLinkedBucketPool(3 * ALPHA_BUCKET_COUNT, 512);
+    const haloPool = createLinkedBucketPool(3 * HALO_BUCKET_COUNT, 512);
+    const tickPool = createLinkedBucketPool(3 * TICK_BUCKET_COUNT, 512);
+    const spinePool = createLinkedBucketPool(3 * ALPHA_BUCKET_COUNT, 512);
+    const idleBloomPool = createLinkedBucketPool(3 * ALPHA_BUCKET_COUNT, 512);
+
+    // Constellation pools (max 72 nodes -> up to 2556 candidate node pairs)
+    const maxConstellationEdges = 2800;
+    const restingEdgePool = createLinkedBucketPool(RESTING_EDGE_BUCKETS, maxConstellationEdges);
+    const activeEdgePool = createLinkedBucketPool(3 * ALPHA_BUCKET_COUNT, maxConstellationEdges);
+    const edgeStartX = new Float32Array(maxConstellationEdges);
+    const edgeStartY = new Float32Array(maxConstellationEdges);
+    const edgeEndX = new Float32Array(maxConstellationEdges);
+    const edgeEndY = new Float32Array(maxConstellationEdges);
+    const edgeCrest = new Float32Array(maxConstellationEdges);
+    const nodeGlowPool = createLinkedBucketPool(3 * HALO_BUCKET_COUNT, 128);
+    const nodeCorePool = createLinkedBucketPool(3 * ALPHA_BUCKET_COUNT, 128);
+
+    // Crosshair (+) pool for Radial preset
+    const maxCrosshairPts = 600;
+    const crosshairX = new Float32Array(maxCrosshairPts);
+    const crosshairY = new Float32Array(maxCrosshairPts);
+    const crosshairFlareArm = new Float32Array(maxCrosshairPts);
+    const crosshairLineW = new Float32Array(maxCrosshairPts);
+    const crosshairPool = createLinkedBucketPool(3 * ALPHA_BUCKET_COUNT, maxCrosshairPts);
+    let crosshairCount = 0;
+
+    // Reusable per-element coordinate & intensity scratch arrays
+    let visibleIndicesBuf = new Int32Array(512);
+    let visibleCount = 0;
+    let wrappedYBuf = new Float32Array(512);
+    let idleIntensityBuf = new Float32Array(512);
+    let idleAngleBuf = new Float32Array(512);
+    let tileFillAlphaBuf = new Float32Array(512);
+    let nodeWaveFillBuf = new Float32Array(128);
+    let nodeWaveCrestBuf = new Float32Array(128);
+    let nodeTouchFloorBuf = new Float32Array(128);
+
+    const waveDistanceCache = createWaveDistanceCache(512);
+
+    const ensureScratchCapacity = (count: number) => {
+      ensureLinkedBucketCapacity(fillPool, count);
+      ensureLinkedBucketCapacity(borderPool, count);
+      ensureLinkedBucketCapacity(haloPool, count);
+      ensureLinkedBucketCapacity(tickPool, count);
+      ensureLinkedBucketCapacity(spinePool, count);
+      ensureLinkedBucketCapacity(idleBloomPool, count);
+
+      if (visibleIndicesBuf.length < count) {
+        const nextLen = Math.max(count, visibleIndicesBuf.length * 2);
+        visibleIndicesBuf = new Int32Array(nextLen);
+        wrappedYBuf = new Float32Array(nextLen);
+        idleIntensityBuf = new Float32Array(nextLen);
+        idleAngleBuf = new Float32Array(nextLen);
+        tileFillAlphaBuf = new Float32Array(nextLen);
+      }
+    };
+
+    const rebuildCrosshairPoints = () => {
+      const spacing = width < 640 ? 92 : 120;
+      let idx = 0;
+      for (let gy = spacing * 0.5; gy < height && idx < maxCrosshairPts; gy += spacing) {
+        for (let gx = spacing * 0.5; gx < width && idx < maxCrosshairPts; gx += spacing) {
+          crosshairX[idx] = Math.round(gx) + 0.5;
+          crosshairY[idx] = Math.round(gy) + 0.5;
+          idx += 1;
+        }
+      }
+      crosshairCount = idx;
+    };
 
     const pointer = { x: width * 0.52, y: height * 0.42, active: 0 };
     const touchState = createTouchSpotlightState();
@@ -217,7 +468,16 @@ function GeoBgCanvasEngine() {
     let activeWaves: ActiveWaveEntry[] = [];
     let waveSeq = 0;
 
-    const getWaveStates = (): OverlayWaveState[] => activeWaves.map((entry) => entry.state);
+    // Reusable wave-state array to avoid `.map()` allocation on every frame
+    const waveStatesScratch: OverlayWaveState[] = [];
+    const getWaveStates = (): readonly OverlayWaveState[] => {
+      waveStatesScratch.length = activeWaves.length;
+      for (let i = 0; i < activeWaves.length; i++) {
+        waveStatesScratch[i] = activeWaves[i].state;
+      }
+      return waveStatesScratch;
+    };
+
     let lastWaveCountAttr = "";
     let lastWaveTotalAttr = "";
     let lastWaveColoredAttr = "";
@@ -304,7 +564,7 @@ function GeoBgCanvasEngine() {
       }
     };
 
-    // Smooth pointer & scroll tracking via gsap.quickTo (zero React re-renders)
+    // Smooth pointer & scroll tracking via gsap.quickTo (synced cleanly to unified GSAP ticker)
     const setPointerX = gsap.quickTo(pointer, "x", { duration: 0.34, ease: "power3.out" });
     const setPointerY = gsap.quickTo(pointer, "y", { duration: 0.34, ease: "power3.out" });
     const setPointerActive = gsap.quickTo(pointer, "active", { duration: 0.52, ease: "power2.out" });
@@ -317,7 +577,7 @@ function GeoBgCanvasEngine() {
     const resizeCanvas = () => {
       width = window.innerWidth;
       height = window.innerHeight;
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dpr = readAdaptiveCanvasPixelRatio(false);
       touchRadius = computeTouchSpotlightRadius(width);
       canvas.width = Math.max(1, Math.floor(width * dpr));
       canvas.height = Math.max(1, Math.floor(height * dpr));
@@ -329,6 +589,17 @@ function GeoBgCanvasEngine() {
       isoGeo = buildIsometricMesh(width, height);
       constellationGeo = buildConstellation(width, height);
       radialGeo = buildRadialCrosshairs(width, height);
+      geometryEpoch += 1;
+
+      const maxStaticCount = Math.max(
+        gridGeo.cells.length,
+        isoGeo.diamonds.length,
+        constellationGeo.nodes.length,
+        radialGeo.rings.length,
+      );
+      ensureScratchCapacity(maxStaticCount);
+      rebuildCrosshairPoints();
+      rebuildAllCaches();
       idleSystem.sparks.length = 0;
       syncTouchDataAttrs();
     };
@@ -422,7 +693,80 @@ function GeoBgCanvasEngine() {
       lastActivityTime = performance.now();
     };
 
-    // --- Preset Renderers (Zero shadowBlur, layered alpha strokes for 60fps) ---
+    const blitWrappedOffscreen = (
+      offscreen: HTMLCanvasElement,
+      spanH: number,
+      driftY: number,
+      alpha = 1,
+    ) => {
+      if (alpha <= 0.005) return;
+      const prevAlpha = ctx.globalAlpha;
+      if (alpha < 0.999) ctx.globalAlpha = alpha;
+
+      const offsetPx = Math.round(wrapOffset(driftY, spanH));
+      if (offsetPx === 0) {
+        const drawH = Math.min(height, spanH);
+        ctx.drawImage(
+          offscreen,
+          0,
+          0,
+          width * dpr,
+          drawH * dpr,
+          0,
+          0,
+          width,
+          drawH,
+        );
+      } else {
+        const firstSliceH = Math.min(height, spanH - offsetPx);
+        if (firstSliceH > 0) {
+          ctx.drawImage(
+            offscreen,
+            0,
+            offsetPx * dpr,
+            width * dpr,
+            firstSliceH * dpr,
+            0,
+            0,
+            width,
+            firstSliceH,
+          );
+        }
+        const remainingH = height - firstSliceH;
+        if (remainingH > 0) {
+          ctx.drawImage(
+            offscreen,
+            0,
+            0,
+            width * dpr,
+            remainingH * dpr,
+            0,
+            firstSliceH,
+            width,
+            remainingH,
+          );
+        }
+      }
+
+      if (alpha < 0.999) ctx.globalAlpha = prevAlpha;
+    };
+
+    const blitSpotlightSprite = (
+      sprite: HTMLCanvasElement,
+      cx: number,
+      cy: number,
+      radiusPx: number,
+      alpha: number,
+    ) => {
+      if (alpha <= 0.003) return;
+      const size = Math.round(radiusPx * 2);
+      const prevAlpha = ctx.globalAlpha;
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(sprite, Math.round(cx - radiusPx), Math.round(cy - radiusPx), size, size);
+      ctx.globalAlpha = prevAlpha;
+    };
+
+    // --- Batched Preset Renderers (Offscreen static caches + Int32Array bucket batching) ---
 
     const drawModularGrid = (
       dt: number,
@@ -431,201 +775,254 @@ function GeoBgCanvasEngine() {
       oneShotAlpha?: number,
     ) => {
       const pal = paletteRef.current;
+      const { table } = pal;
       const { cells, cellSize, totalHeight } = gridGeo;
+      const cellCount = cells.length;
       const isOneShot = oneShotAlpha !== undefined;
       const driftY = isOneShot
         ? 0
         : wrapOffset(scrollMotion.y * 0.14 + scrollMotion.velocity * 0.4, cellSize * 2);
       const radius = Math.min(285, Math.max(200, width * 0.19));
 
-      // Collect visible cell indices for smooth ambient idle glow spawning
-      const visibleIndices: number[] = [];
-      if (!isOneShot) {
-        for (let i = 0; i < cells.length; i++) {
-          const cell = cells[i];
-          let y = cell.y - driftY;
-          if (y + cell.h < -cellSize) y += totalHeight;
-          if (y + cell.h >= 12 && y <= height - 12 && cell.x + cell.w >= 12 && cell.x <= width - 12) {
-            visibleIndices.push(i);
-          }
+      ensureScratchCapacity(cellCount);
+
+      // Compute wrapped coordinates once & collect visible indices without allocating arrays
+      visibleCount = 0;
+      for (let i = 0; i < cellCount; i++) {
+        const cell = cells[i];
+        let y = cell.y - driftY;
+        if (y + cell.h < -cellSize) y += totalHeight;
+        wrappedYBuf[i] = y;
+        if (
+          !isOneShot &&
+          y + cell.h >= 12 &&
+          y <= height - 12 &&
+          cell.x + cell.w >= 12 &&
+          cell.x <= width - 12
+        ) {
+          visibleIndicesBuf[visibleCount++] = i;
         }
+      }
+
+      let maxIdleGlow = 0;
+      if (!isOneShot) {
         stepIdleGlowSystem(
           idleSystem,
           dt,
           isIdle && !prefersReducedMotion,
-          visibleIndices,
+          visibleIndicesBuf.subarray(0, visibleCount),
           OVERLAY_IDLE_CONFIGS.grid,
         );
+        maxIdleGlow = fillIdleIntensityArray(idleSystem, idleIntensityBuf);
+      } else {
+        idleIntensityBuf.fill(0, 0, cellCount);
       }
-      const idleMap = isOneShot ? null : buildIdleIntensityMap(idleSystem);
 
-      // Subtle warm/accent radial pool under active pointer or fingertip (no shadowBlur)
+      // Spotlight pools via pre-rendered offscreen sprite (zero createRadialGradient per frame)
       if (!isOneShot && pointer.active > 0.02) {
-        const glowGrad = ctx.createRadialGradient(
-          pointer.x,
-          pointer.y,
-          8,
-          pointer.x,
-          pointer.y,
-          radius * 1.15,
-        );
         const haloAlpha = (pal.isDark ? 0.11 : 0.065) * pointer.active;
-        glowGrad.addColorStop(0, rgba(pal.accents[1], haloAlpha));
-        glowGrad.addColorStop(0.45, rgba(pal.accents[0], haloAlpha * 0.55));
-        glowGrad.addColorStop(1, "rgba(0,0,0,0)");
-        ctx.fillStyle = glowGrad;
-        ctx.fillRect(
-          pointer.x - radius * 1.2,
-          pointer.y - radius * 1.2,
-          radius * 2.4,
-          radius * 2.4,
-        );
+        blitSpotlightSprite(pointerHaloSprite, pointer.x, pointer.y, radius * 1.15, haloAlpha);
       }
 
       if (!isOneShot && touchState.active && touchState.opacity > 0.02) {
-        const touchStrength = touchState.opacity * touchState.boost;
-        const touchGrad = ctx.createRadialGradient(
-          touchState.x,
-          touchState.y,
-          6,
-          touchState.x,
-          touchState.y,
-          touchRadius * 1.15,
-        );
-        const haloAlpha = (pal.isDark ? 0.135 : 0.082) * touchStrength;
-        touchGrad.addColorStop(0, rgba(pal.accents[1], haloAlpha));
-        touchGrad.addColorStop(0.48, rgba(pal.accents[0], haloAlpha * 0.58));
-        touchGrad.addColorStop(1, "rgba(0,0,0,0)");
-        ctx.fillStyle = touchGrad;
-        ctx.fillRect(
-          touchState.x - touchRadius * 1.2,
-          touchState.y - touchRadius * 1.2,
-          touchRadius * 2.4,
-          touchRadius * 2.4,
-        );
+        const haloAlpha = (pal.isDark ? 0.135 : 0.082) * touchState.opacity * touchState.boost;
+        blitSpotlightSprite(touchHaloSprite, touchState.x, touchState.y, touchRadius * 1.15, haloAlpha);
       }
 
-      // Pass 1: Batched resting architectural grid hairlines (0.05–0.07 dark / subtle light)
-      const baseLineScale = isOneShot ? oneShotAlpha : 1;
-      if (baseLineScale > 0.005) {
-        ctx.beginPath();
-        for (let i = 0; i < cells.length; i++) {
-          const cell = cells[i];
-          let y = cell.y - driftY;
-          if (y + cell.h < -cellSize) y += totalHeight;
-          if (y > height + cellSize) continue;
-          ctx.rect(cell.x + 0.5, y + 0.5, cell.w, cell.h);
-        }
-        ctx.lineWidth = 1;
-        ctx.strokeStyle = rgba(
-          pal.isDark ? pal.ink : pal.line,
-          (pal.isDark ? 0.055 : 0.42) * baseLineScale,
-        );
-        ctx.stroke();
-      }
+      // Pass 1: Blit pre-rendered offscreen resting grid in 1–2 drawImage() calls
+      blitWrappedOffscreen(restingGridCanvas, restingGridSpanH, driftY, isOneShot ? oneShotAlpha : 1);
 
-      // Pass 2: Cursor / Touch proximity + smooth idle tile glows + diagonal signature wave cascade
+      // Pass 2: Precompute wave distances into reusable Float32Array buffers & bucket active tiles
       const hasWaves = waves.length > 0;
       const hasTouch = !isOneShot && touchState.active;
       const fillingEntry = hasWaves ? findLatestFillingWave() : null;
+      const fillingWaveId = fillingEntry ? fillingEntry.state.id : -1;
+
+      if (hasWaves) {
+        prepareStaticWaveDistances(
+          waveDistanceCache,
+          waves,
+          cellCount,
+          geometryEpoch * 10 + 1,
+          driftY,
+          (i) => cells[i].cx,
+          (i) => wrappedYBuf[i] + cells[i].h * 0.5,
+        );
+      }
+
+      resetLinkedBucketPool(fillPool);
+      resetLinkedBucketPool(haloPool);
+      resetLinkedBucketPool(borderPool);
+      resetLinkedBucketPool(tickPool);
+      resetLinkedBucketPool(idleBloomPool);
+
       let waveVisibleTotal = 0;
       let waveColoredCount = 0;
-      let maxIdleGlow = 0;
-      for (let i = 0; i < cells.length; i++) {
+
+      for (let i = 0; i < cellCount; i++) {
         const cell = cells[i];
-        let y = cell.y - driftY;
-        if (y + cell.h < -cellSize) y += totalHeight;
+        const y = wrappedYBuf[i];
         if (y > height + cellSize) continue;
 
-        const cx = cell.x + cell.w * 0.5;
         const cy = y + cell.h * 0.5;
+        let waveFill = 0;
+        let waveCrest = 0;
 
-        if (
-          fillingEntry &&
-          y + cell.h > 0 &&
-          y < height &&
-          cell.x + cell.w > 0 &&
-          cell.x < width
-        ) {
-          waveVisibleTotal += 1;
-          if (evaluateWaveInfluence(cx, cy, fillingEntry.state).fill >= 0.08) {
-            waveColoredCount += 1;
+        if (hasWaves) {
+          const sampled = sampleWavesFromCache(waveDistanceCache, waves, i, fillingWaveId);
+          waveFill = sampled.fill;
+          waveCrest = sampled.crest;
+          if (
+            fillingEntry &&
+            y + cell.h > 0 &&
+            y < height &&
+            cell.x + cell.w > 0 &&
+            cell.x < width
+          ) {
+            waveVisibleTotal += 1;
+            if (sampled.latestFillingReached) {
+              waveColoredCount += 1;
+            }
           }
         }
 
         let cursorEnergy = 0;
         let idleEnergy = 0;
         if (!isOneShot) {
-          let pointerTarget = 0;
-          if (pointer.active > 0.01) {
-            pointerTarget =
-              computeProximityFalloff(cx - pointer.x, cy - pointer.y, radius) * pointer.active;
-          }
+          const pointerTarget =
+            pointer.active > 0.01
+              ? computeProximityFalloff(cell.cx - pointer.x, cy - pointer.y, radius) * pointer.active
+              : 0;
           const touchEnergy = hasTouch
-            ? sampleTouchSpotlightEnergy(touchState, cx, cy, touchRadius)
+            ? sampleTouchSpotlightEnergy(touchState, cell.cx, cy, touchRadius)
             : 0;
           const target = Math.max(pointerTarget, Math.min(1, touchEnergy));
           cell.energy = stepCellEnergy(cell.energy, target, dt);
           const touchFloor = touchEnergy * (touchState.boost > 1.02 ? 0.92 : 0.72);
           cursorEnergy = Math.min(1.15, Math.max(cell.energy, touchFloor));
-          idleEnergy = idleMap?.get(i)?.intensity ?? 0;
-          if (idleEnergy > maxIdleGlow) maxIdleGlow = idleEnergy;
+          idleEnergy = idleIntensityBuf[i];
         }
-
-        const wave = hasWaves
-          ? sampleActiveWaves(cx, cy, waves)
-          : { fill: 0, crest: 0, oneShotAlpha: 0 };
 
         const ambientOrCursor = Math.max(cursorEnergy, idleEnergy);
-        const e = Math.max(ambientOrCursor, wave.fill);
-        if (e < 0.01 && wave.crest < 0.01) continue;
+        const e = Math.max(ambientOrCursor, waveFill);
+        if (e < 0.01 && waveCrest < 0.01) continue;
 
-        const accent = pal.accents[cell.accentIndex];
-        const crestAccent = pal.accents[(cell.accentIndex + 1) % 3];
-
-        // Lush translucent interior fill
+        const cIdx = cell.accentIndex;
         const hoverFill = ambientOrCursor * (pal.isDark ? 0.21 : 0.135);
-        const waveFill =
-          wave.fill * (pal.isDark ? 0.185 : 0.145) + wave.crest * (pal.isDark ? 0.045 : 0.035);
-        const fillAlpha = Math.min(0.26, Math.max(hoverFill, waveFill));
-        ctx.fillStyle = rgba(accent, fillAlpha);
-        ctx.fillRect(cell.x + 1, y + 1, cell.w - 1, cell.h - 1);
+        const waveTileFill =
+          waveFill * (pal.isDark ? 0.185 : 0.145) + waveCrest * (pal.isDark ? 0.045 : 0.035);
+        const fillAlpha = Math.min(0.26, Math.max(hoverFill, waveTileFill));
+        const fillBucket = quantizeBucket(fillAlpha, 0.26, ALPHA_BUCKET_COUNT);
+        pushToBucket(fillPool, cIdx * ALPHA_BUCKET_COUNT + fillBucket, i);
 
-        // Soft inner backlit bloom for idle glowing tiles
         if (idleEnergy > 0.08) {
-          const bloomR = Math.max(cell.w, cell.h) * 0.75;
-          const cellGlow = ctx.createRadialGradient(cx, cy, 2, cx, cy, bloomR);
-          cellGlow.addColorStop(0, rgba(accent, idleEnergy * (pal.isDark ? 0.22 : 0.14)));
-          cellGlow.addColorStop(1, "rgba(0,0,0,0)");
-          ctx.fillStyle = cellGlow;
-          ctx.fillRect(cell.x + 1, y + 1, cell.w - 1, cell.h - 1);
+          tileFillAlphaBuf[i] = idleEnergy * (pal.isDark ? 0.22 : 0.14);
+          const bloomBucket = quantizeBucket(idleEnergy, 1, ALPHA_BUCKET_COUNT);
+          pushToBucket(idleBloomPool, cIdx * ALPHA_BUCKET_COUNT + bloomBucket, i);
         }
 
-        // Soft outer luminous halo stroke (layered alpha — zero shadowBlur cost)
-        ctx.lineWidth = 3.8 + wave.crest * 1.4;
-        ctx.strokeStyle = rgba(
-          wave.crest > 0.35 ? crestAccent : accent,
-          Math.min(0.32, e * (pal.isDark ? 0.24 : 0.16) + wave.crest * 0.1),
-        );
-        ctx.strokeRect(cell.x + 0.5, y + 0.5, cell.w, cell.h);
+        const haloAlpha = Math.min(0.32, e * (pal.isDark ? 0.24 : 0.16) + waveCrest * 0.1);
+        const haloAccentIdx = waveCrest > 0.35 ? (cIdx + 1) % 3 : cIdx;
+        const haloBucket = quantizeBucket(haloAlpha, 0.32, HALO_BUCKET_COUNT);
+        pushToBucket(haloPool, haloAccentIdx * HALO_BUCKET_COUNT + haloBucket, i);
 
-        // Crisp illuminated architectural border
         const borderAlpha = Math.min(
           0.84,
-          0.1 + e * (pal.isDark ? 0.72 : 0.58) + wave.crest * 0.16,
+          0.1 + e * (pal.isDark ? 0.72 : 0.58) + waveCrest * 0.16,
         );
-        ctx.lineWidth = 1.25 + wave.crest * 0.45;
-        ctx.strokeStyle = rgba(accent, borderAlpha);
-        ctx.strokeRect(cell.x + 0.5, y + 0.5, cell.w, cell.h);
+        const borderBucket = quantizeBucket(borderAlpha - 0.1, 0.74, ALPHA_BUCKET_COUNT);
+        pushToBucket(borderPool, cIdx * ALPHA_BUCKET_COUNT + borderBucket, i);
 
-        // Subtle vertex highlight ticks on strongly illuminated cells
         if (e > 0.38) {
-          const tick = 5.5;
-          const tickAlpha = Math.min(0.92, (e - 0.38) * 1.2 + wave.crest * 0.25);
-          ctx.fillStyle = rgba(accent, tickAlpha);
-          ctx.fillRect(cell.x - 0.5, y - 0.5, tick, 1.5);
-          ctx.fillRect(cell.x - 0.5, y - 0.5, 1.5, tick);
+          const tickAlpha = Math.min(0.92, (e - 0.38) * 1.2 + waveCrest * 0.25);
+          const tickBucket = quantizeBucket(tickAlpha - 0.12, 0.8, TICK_BUCKET_COUNT);
+          pushToBucket(tickPool, cIdx * TICK_BUCKET_COUNT + tickBucket, i);
         }
+      }
+
+      // Batched Interior Fills (at most 30 fill() calls across all tiles)
+      for (let b = 0; b < fillPool.bucketCount; b++) {
+        let idx = fillPool.heads[b];
+        if (idx === -1) continue;
+        ctx.beginPath();
+        while (idx !== -1) {
+          const cell = cells[idx];
+          const rx = cell.x | 0;
+          const ry = Math.round(wrappedYBuf[idx]);
+          ctx.rect(rx + 1, ry + 1, (cell.w | 0) - 1, (cell.h | 0) - 1);
+          idx = fillPool.next[idx];
+        }
+        ctx.fillStyle = table.fill[b];
+        ctx.fill();
+      }
+
+      // Idle glowing tile inner blooms using pre-rendered sprites
+      for (let b = 0; b < idleBloomPool.bucketCount; b++) {
+        let idx = idleBloomPool.heads[b];
+        if (idx === -1) continue;
+        const cIdx = (b / ALPHA_BUCKET_COUNT) | 0;
+        const sprite = idleBloomSprites[cIdx];
+        while (idx !== -1) {
+          const cell = cells[idx];
+          const ry = Math.round(wrappedYBuf[idx]);
+          const prevAlpha = ctx.globalAlpha;
+          ctx.globalAlpha = tileFillAlphaBuf[idx];
+          ctx.drawImage(sprite, (cell.x | 0) + 1, ry + 1, (cell.w | 0) - 1, (cell.h | 0) - 1);
+          ctx.globalAlpha = prevAlpha;
+          idx = idleBloomPool.next[idx];
+        }
+      }
+
+      // Batched Outer Halo Strokes (zero shadowBlur, at most 18 stroke() calls)
+      for (let b = 0; b < haloPool.bucketCount; b++) {
+        let idx = haloPool.heads[b];
+        if (idx === -1) continue;
+        const bucketIdx = b % HALO_BUCKET_COUNT;
+        ctx.beginPath();
+        while (idx !== -1) {
+          const cell = cells[idx];
+          const rx = cell.x | 0;
+          const ry = Math.round(wrappedYBuf[idx]);
+          ctx.rect(rx + 0.5, ry + 0.5, cell.w | 0, cell.h | 0);
+          idx = haloPool.next[idx];
+        }
+        ctx.lineWidth = table.haloLineWidths[bucketIdx];
+        ctx.strokeStyle = table.halo[b];
+        ctx.stroke();
+      }
+
+      // Batched Crisp Illuminated Borders
+      ctx.lineWidth = 1.4;
+      for (let b = 0; b < borderPool.bucketCount; b++) {
+        let idx = borderPool.heads[b];
+        if (idx === -1) continue;
+        ctx.beginPath();
+        while (idx !== -1) {
+          const cell = cells[idx];
+          const rx = cell.x | 0;
+          const ry = Math.round(wrappedYBuf[idx]);
+          ctx.rect(rx + 0.5, ry + 0.5, cell.w | 0, cell.h | 0);
+          idx = borderPool.next[idx];
+        }
+        ctx.strokeStyle = table.border[b];
+        ctx.stroke();
+      }
+
+      // Batched Corner Vertex Ticks
+      for (let b = 0; b < tickPool.bucketCount; b++) {
+        let idx = tickPool.heads[b];
+        if (idx === -1) continue;
+        ctx.beginPath();
+        while (idx !== -1) {
+          const cell = cells[idx];
+          const rx = cell.x | 0;
+          const ry = Math.round(wrappedYBuf[idx]);
+          ctx.rect(rx, ry, 5, 2);
+          ctx.rect(rx, ry, 2, 5);
+          idx = tickPool.next[idx];
+        }
+        ctx.fillStyle = table.tick[b];
+        ctx.fill();
       }
 
       if (fillingEntry) {
@@ -639,97 +1036,84 @@ function GeoBgCanvasEngine() {
 
     const drawIsometricMesh = (dt: number, isIdle: boolean, waves: readonly OverlayWaveState[]) => {
       const pal = paletteRef.current;
+      const { table } = pal;
       const { diamonds, tileH, totalHeight } = isoGeo;
+      const diamondCount = diamonds.length;
       const driftY = wrapOffset(scrollMotion.y * 0.16 + scrollMotion.velocity * 0.5, tileH);
       const radius = Math.min(265, Math.max(185, width * 0.18));
       const hasWaves = waves.length > 0;
 
-      const visibleIndices: number[] = [];
-      for (let i = 0; i < diamonds.length; i++) {
+      ensureScratchCapacity(diamondCount);
+
+      visibleCount = 0;
+      for (let i = 0; i < diamondCount; i++) {
         const d = diamonds[i];
         let cy = d.cy - driftY;
         if (cy + d.halfH < -tileH) cy += totalHeight;
+        wrappedYBuf[i] = cy;
         if (cy + d.halfH >= 12 && cy - d.halfH <= height - 12 && d.cx >= 0 && d.cx <= width) {
-          visibleIndices.push(i);
+          visibleIndicesBuf[visibleCount++] = i;
         }
       }
+
       stepIdleGlowSystem(
         idleSystem,
         dt,
         isIdle && !prefersReducedMotion,
-        visibleIndices,
+        visibleIndicesBuf.subarray(0, visibleCount),
         OVERLAY_IDLE_CONFIGS.isometric,
       );
-      const idleMap = buildIdleIntensityMap(idleSystem);
+      const maxIdleGlow = fillIdleIntensityArray(idleSystem, idleIntensityBuf);
 
       if (touchState.active && touchState.opacity > 0.02) {
-        const touchStrength = touchState.opacity * touchState.boost;
-        const touchGrad = ctx.createRadialGradient(
-          touchState.x,
-          touchState.y,
-          6,
-          touchState.x,
-          touchState.y,
-          touchRadius * 1.12,
-        );
-        const haloAlpha = (pal.isDark ? 0.125 : 0.075) * touchStrength;
-        touchGrad.addColorStop(0, rgba(pal.accents[0], haloAlpha));
-        touchGrad.addColorStop(0.5, rgba(pal.accents[2], haloAlpha * 0.55));
-        touchGrad.addColorStop(1, "rgba(0,0,0,0)");
-        ctx.fillStyle = touchGrad;
-        ctx.fillRect(
-          touchState.x - touchRadius * 1.15,
-          touchState.y - touchRadius * 1.15,
-          touchRadius * 2.3,
-          touchRadius * 2.3,
-        );
+        const haloAlpha = (pal.isDark ? 0.125 : 0.075) * touchState.opacity * touchState.boost;
+        blitSpotlightSprite(touchHaloSprite, touchState.x, touchState.y, touchRadius * 1.12, haloAlpha);
       }
 
-      // Pass 1: Resting isometric wireframe hairlines
-      ctx.beginPath();
-      for (let i = 0; i < diamonds.length; i++) {
-        const d = diamonds[i];
-        let cy = d.cy - driftY;
-        if (cy + d.halfH < -tileH) cy += totalHeight;
-        if (cy - d.halfH > height + tileH) continue;
+      // Pass 1: Blit pre-rendered offscreen isometric mesh
+      blitWrappedOffscreen(restingIsoCanvas, restingIsoSpanH, driftY, 1);
 
-        ctx.moveTo(d.cx, cy - d.halfH);
-        ctx.lineTo(d.cx + d.halfW, cy);
-        ctx.lineTo(d.cx, cy + d.halfH);
-        ctx.lineTo(d.cx - d.halfW, cy);
-        ctx.closePath();
-
-        if (d.hasSpine) {
-          ctx.moveTo(d.cx, cy - d.halfH);
-          ctx.lineTo(d.cx, cy + d.halfH);
-        }
-      }
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = rgba(pal.isDark ? pal.ink : pal.line, pal.isDark ? 0.055 : 0.36);
-      ctx.stroke();
-
-      // Pass 2: Highlighted isometric facets & edges near cursor / touch + smooth idle glows + wave cascade
-      let maxIdleGlow = 0;
+      // Pass 2: Precompute wave distances & batch diamonds into Int32Array buckets
       const hasTouch = touchState.active;
       const fillingEntry = hasWaves ? findLatestFillingWave() : null;
+      const fillingWaveId = fillingEntry ? fillingEntry.state.id : -1;
+
+      if (hasWaves) {
+        prepareStaticWaveDistances(
+          waveDistanceCache,
+          waves,
+          diamondCount,
+          geometryEpoch * 10 + 2,
+          driftY,
+          (i) => diamonds[i].cx,
+          (i) => wrappedYBuf[i],
+        );
+      }
+
+      resetLinkedBucketPool(fillPool);
+      resetLinkedBucketPool(haloPool);
+      resetLinkedBucketPool(borderPool);
+      resetLinkedBucketPool(spinePool);
+
       let waveVisibleTotal = 0;
       let waveColoredCount = 0;
-      for (let i = 0; i < diamonds.length; i++) {
+
+      for (let i = 0; i < diamondCount; i++) {
         const d = diamonds[i];
-        let cy = d.cy - driftY;
-        if (cy + d.halfH < -tileH) cy += totalHeight;
+        const cy = wrappedYBuf[i];
         if (cy - d.halfH > height + tileH) continue;
 
-        if (
-          fillingEntry &&
-          cy >= 0 &&
-          cy <= height &&
-          d.cx >= 0 &&
-          d.cx <= width
-        ) {
-          waveVisibleTotal += 1;
-          if (evaluateWaveInfluence(d.cx, cy, fillingEntry.state).fill >= 0.08) {
-            waveColoredCount += 1;
+        let waveFill = 0;
+        let waveCrest = 0;
+        if (hasWaves) {
+          const sampled = sampleWavesFromCache(waveDistanceCache, waves, i, fillingWaveId);
+          waveFill = sampled.fill;
+          waveCrest = sampled.crest;
+          if (fillingEntry && cy >= 0 && cy <= height && d.cx >= 0 && d.cx <= width) {
+            waveVisibleTotal += 1;
+            if (sampled.latestFillingReached) {
+              waveColoredCount += 1;
+            }
           }
         }
 
@@ -747,58 +1131,119 @@ function GeoBgCanvasEngine() {
           1.15,
           Math.max(d.energy, touchEnergy * (touchState.boost > 1.02 ? 0.92 : 0.72)),
         );
+        const idleEnergy = idleIntensityBuf[i];
 
-        const idleEnergy = idleMap.get(i)?.intensity ?? 0;
-        if (idleEnergy > maxIdleGlow) maxIdleGlow = idleEnergy;
-
-        const wave = hasWaves
-          ? sampleActiveWaves(d.cx, cy, waves)
-          : { fill: 0, crest: 0, oneShotAlpha: 0 };
         const ambientOrCursor = Math.max(activeDiamondEnergy, idleEnergy);
-        const e = Math.max(ambientOrCursor, wave.fill);
-        if (e < 0.012 && wave.crest < 0.012) continue;
+        const e = Math.max(ambientOrCursor, waveFill);
+        if (e < 0.012 && waveCrest < 0.012) continue;
 
-        const accent = pal.accents[d.accentIndex];
-
-        ctx.beginPath();
-        ctx.moveTo(d.cx, cy - d.halfH);
-        ctx.lineTo(d.cx + d.halfW, cy);
-        ctx.lineTo(d.cx, cy + d.halfH);
-        ctx.lineTo(d.cx - d.halfW, cy);
-        ctx.closePath();
-
+        const cIdx = d.accentIndex;
         const fillAlpha = Math.min(
           0.25,
           Math.max(
             ambientOrCursor * (pal.isDark ? 0.195 : 0.125),
-            wave.fill * (pal.isDark ? 0.175 : 0.135) + wave.crest * 0.04,
+            waveFill * (pal.isDark ? 0.175 : 0.135) + waveCrest * 0.04,
           ),
         );
-        ctx.fillStyle = rgba(accent, fillAlpha);
-        ctx.fill();
+        const fillBucket = quantizeBucket(fillAlpha, 0.25, ALPHA_BUCKET_COUNT);
+        pushToBucket(fillPool, cIdx * ALPHA_BUCKET_COUNT + fillBucket, i);
 
-        ctx.lineWidth = 3.6 + wave.crest * 1.2;
-        ctx.strokeStyle = rgba(accent, Math.min(0.3, e * (pal.isDark ? 0.22 : 0.15) + wave.crest * 0.08));
-        ctx.stroke();
+        const haloAlpha = Math.min(0.3, e * (pal.isDark ? 0.22 : 0.15) + waveCrest * 0.08);
+        const haloBucket = quantizeBucket(haloAlpha, 0.3, HALO_BUCKET_COUNT);
+        pushToBucket(haloPool, cIdx * HALO_BUCKET_COUNT + haloBucket, i);
 
-        ctx.lineWidth = 1.25 + wave.crest * 0.4;
-        ctx.strokeStyle = rgba(
-          accent,
-          Math.min(0.82, 0.1 + e * (pal.isDark ? 0.7 : 0.56) + wave.crest * 0.15),
+        const borderAlpha = Math.min(
+          0.82,
+          0.1 + e * (pal.isDark ? 0.7 : 0.56) + waveCrest * 0.15,
         );
-        ctx.stroke();
+        const borderBucket = quantizeBucket(borderAlpha - 0.1, 0.72, ALPHA_BUCKET_COUNT);
+        pushToBucket(borderPool, cIdx * ALPHA_BUCKET_COUNT + borderBucket, i);
 
-        if (d.hasSpine && Math.max(wave.fill, idleEnergy, activeDiamondEnergy * 0.7) > 0.14) {
-          ctx.beginPath();
+        if (d.hasSpine) {
+          const spinePower = Math.max(waveFill, idleEnergy, activeDiamondEnergy * 0.7);
+          if (spinePower > 0.14) {
+            const spineAlpha = Math.min(0.65, spinePower * 0.52);
+            const spineBucket = quantizeBucket(spineAlpha, 0.65, ALPHA_BUCKET_COUNT);
+            pushToBucket(spinePool, cIdx * ALPHA_BUCKET_COUNT + spineBucket, i);
+          }
+        }
+      }
+
+      // Batched Diamond Fills
+      for (let b = 0; b < fillPool.bucketCount; b++) {
+        let idx = fillPool.heads[b];
+        if (idx === -1) continue;
+        ctx.beginPath();
+        while (idx !== -1) {
+          const d = diamonds[idx];
+          const cy = Math.round(wrappedYBuf[idx]);
+          ctx.moveTo(d.cx, cy - d.halfH);
+          ctx.lineTo(d.cx + d.halfW, cy);
+          ctx.lineTo(d.cx, cy + d.halfH);
+          ctx.lineTo(d.cx - d.halfW, cy);
+          ctx.closePath();
+          idx = fillPool.next[idx];
+        }
+        ctx.fillStyle = table.fill[b];
+        ctx.fill();
+      }
+
+      // Batched Diamond Halos
+      for (let b = 0; b < haloPool.bucketCount; b++) {
+        let idx = haloPool.heads[b];
+        if (idx === -1) continue;
+        const bucketIdx = b % HALO_BUCKET_COUNT;
+        ctx.beginPath();
+        while (idx !== -1) {
+          const d = diamonds[idx];
+          const cy = Math.round(wrappedYBuf[idx]);
+          ctx.moveTo(d.cx, cy - d.halfH);
+          ctx.lineTo(d.cx + d.halfW, cy);
+          ctx.lineTo(d.cx, cy + d.halfH);
+          ctx.lineTo(d.cx - d.halfW, cy);
+          ctx.closePath();
+          idx = haloPool.next[idx];
+        }
+        ctx.lineWidth = table.haloLineWidths[bucketIdx];
+        ctx.strokeStyle = table.halo[b];
+        ctx.stroke();
+      }
+
+      // Batched Diamond Crisp Borders
+      ctx.lineWidth = 1.4;
+      for (let b = 0; b < borderPool.bucketCount; b++) {
+        let idx = borderPool.heads[b];
+        if (idx === -1) continue;
+        ctx.beginPath();
+        while (idx !== -1) {
+          const d = diamonds[idx];
+          const cy = Math.round(wrappedYBuf[idx]);
+          ctx.moveTo(d.cx, cy - d.halfH);
+          ctx.lineTo(d.cx + d.halfW, cy);
+          ctx.lineTo(d.cx, cy + d.halfH);
+          ctx.lineTo(d.cx - d.halfW, cy);
+          ctx.closePath();
+          idx = borderPool.next[idx];
+        }
+        ctx.strokeStyle = table.border[b];
+        ctx.stroke();
+      }
+
+      // Batched Diamond Spines
+      ctx.lineWidth = 1.1;
+      for (let b = 0; b < spinePool.bucketCount; b++) {
+        let idx = spinePool.heads[b];
+        if (idx === -1) continue;
+        ctx.beginPath();
+        while (idx !== -1) {
+          const d = diamonds[idx];
+          const cy = Math.round(wrappedYBuf[idx]);
           ctx.moveTo(d.cx, cy - d.halfH);
           ctx.lineTo(d.cx, cy + d.halfH);
-          ctx.lineWidth = 1.1;
-          ctx.strokeStyle = rgba(
-            accent,
-            Math.min(0.65, Math.max(wave.fill, idleEnergy, activeDiamondEnergy * 0.7) * 0.52),
-          );
-          ctx.stroke();
+          idx = spinePool.next[idx];
         }
+        ctx.strokeStyle = table.intense[b];
+        ctx.stroke();
       }
 
       if (fillingEntry) {
@@ -810,45 +1255,33 @@ function GeoBgCanvasEngine() {
 
     const drawConstellation = (dt: number, isIdle: boolean, waves: readonly OverlayWaveState[]) => {
       const pal = paletteRef.current;
+      const { table } = pal;
       const { nodes, linkDistance } = constellationGeo;
+      const nodeCount = nodes.length;
       const linkSq = linkDistance * linkDistance;
       const radius = Math.min(280, Math.max(200, width * 0.2));
       const scrollShiftY = scrollMotion.velocity * 0.12;
       const hasWaves = waves.length > 0;
-
-      const nodeWaveFill = new Float32Array(nodes.length);
-      const nodeWaveCrest = new Float32Array(nodes.length);
-      const nodeTouchFloor = new Float32Array(nodes.length);
-      const visibleIndices: number[] = [];
       const hasTouch = touchState.active;
 
+      ensureScratchCapacity(nodeCount);
+      if (nodeWaveFillBuf.length < nodeCount) {
+        nodeWaveFillBuf = new Float32Array(nodeCount);
+        nodeWaveCrestBuf = new Float32Array(nodeCount);
+        nodeTouchFloorBuf = new Float32Array(nodeCount);
+      }
+
       if (hasTouch && touchState.opacity > 0.02) {
-        const touchGrad = ctx.createRadialGradient(
-          touchState.x,
-          touchState.y,
-          6,
-          touchState.x,
-          touchState.y,
-          touchRadius * 1.05,
-        );
         const haloAlpha = (pal.isDark ? 0.11 : 0.065) * touchState.opacity * touchState.boost;
-        touchGrad.addColorStop(0, rgba(pal.accents[0], haloAlpha));
-        touchGrad.addColorStop(0.55, rgba(pal.accents[1], haloAlpha * 0.5));
-        touchGrad.addColorStop(1, "rgba(0,0,0,0)");
-        ctx.fillStyle = touchGrad;
-        ctx.fillRect(
-          touchState.x - touchRadius * 1.1,
-          touchState.y - touchRadius * 1.1,
-          touchRadius * 2.2,
-          touchRadius * 2.2,
-        );
+        blitSpotlightSprite(touchHaloSprite, touchState.x, touchState.y, touchRadius * 1.05, haloAlpha);
       }
 
       const fillingEntry = hasWaves ? findLatestFillingWave() : null;
       let waveVisibleTotal = 0;
       let waveColoredCount = 0;
+      visibleCount = 0;
 
-      for (let i = 0; i < nodes.length; i++) {
+      for (let i = 0; i < nodeCount; i++) {
         const n = nodes[i];
         if (!prefersReducedMotion) {
           n.x += n.vx * (dt * 60);
@@ -859,14 +1292,29 @@ function GeoBgCanvasEngine() {
           if (n.y > height + 20) n.y = -20;
         }
         if (n.x >= 20 && n.x <= width - 20 && n.y >= 20 && n.y <= height - 20) {
-          visibleIndices.push(i);
+          visibleIndicesBuf[visibleCount++] = i;
         }
-        if (fillingEntry && n.x >= 0 && n.x <= width && n.y >= 0 && n.y <= height) {
-          waveVisibleTotal += 1;
-          if (evaluateWaveInfluence(n.x, n.y, fillingEntry.state).fill >= 0.08) {
-            waveColoredCount += 1;
+
+        let waveFill = 0;
+        let waveCrest = 0;
+        if (hasWaves) {
+          const sample = sampleActiveWaves(n.x, n.y, waves);
+          waveFill = sample.fill;
+          waveCrest = sample.crest;
+          if (fillingEntry && n.x >= 0 && n.x <= width && n.y >= 0 && n.y <= height) {
+            waveVisibleTotal += 1;
+            const single =
+              waves.length === 1
+                ? sample
+                : sampleActiveWaves(n.x, n.y, [fillingEntry.state]);
+            if (single.fill >= 0.08) {
+              waveColoredCount += 1;
+            }
           }
         }
+        nodeWaveFillBuf[i] = waveFill;
+        nodeWaveCrestBuf[i] = waveCrest;
+
         const pointerTarget =
           pointer.active > 0.01
             ? computeProximityFalloff(n.x - pointer.x, n.y - pointer.y, radius) * pointer.active
@@ -876,16 +1324,10 @@ function GeoBgCanvasEngine() {
           : 0;
         const target = Math.max(pointerTarget, Math.min(1, touchEnergy));
         n.energy = stepCellEnergy(n.energy, target, dt);
-        nodeTouchFloor[i] = Math.min(
+        nodeTouchFloorBuf[i] = Math.min(
           1.15,
           Math.max(n.energy, touchEnergy * (touchState.boost > 1.02 ? 0.92 : 0.72)),
         );
-
-        if (hasWaves) {
-          const sample = sampleActiveWaves(n.x, n.y, waves);
-          nodeWaveFill[i] = sample.fill;
-          nodeWaveCrest[i] = sample.crest;
-        }
       }
 
       if (fillingEntry) {
@@ -896,67 +1338,95 @@ function GeoBgCanvasEngine() {
         idleSystem,
         dt,
         isIdle && !prefersReducedMotion,
-        visibleIndices,
+        visibleIndicesBuf.subarray(0, visibleCount),
         OVERLAY_IDLE_CONFIGS.constellation,
       );
-      const idleMap = buildIdleIntensityMap(idleSystem);
+      const maxIdleGlow = fillIdleIntensityArray(idleSystem, idleIntensityBuf);
 
-      let maxIdleGlow = 0;
-      const nodeIdle = new Float32Array(nodes.length);
-      for (let i = 0; i < nodes.length; i++) {
-        const glow = idleMap.get(i)?.intensity ?? 0;
-        nodeIdle[i] = glow;
-        if (glow > maxIdleGlow) maxIdleGlow = glow;
-      }
+      // Bucket triangulation edges into resting vs illuminated passes
+      resetLinkedBucketPool(restingEdgePool);
+      resetLinkedBucketPool(activeEdgePool);
+      let edgeIdx = 0;
 
-      // Draw resting & wave/cursor/touch/idle illuminated triangulation edges
-      for (let i = 0; i < nodes.length; i++) {
+      for (let i = 0; i < nodeCount; i++) {
         const a = nodes[i];
-        const aEnergy = Math.max(nodeTouchFloor[i], nodeIdle[i], nodeWaveFill[i]);
-        for (let j = i + 1; j < nodes.length; j++) {
+        const aEnergy = Math.max(nodeTouchFloorBuf[i], idleIntensityBuf[i], nodeWaveFillBuf[i]);
+        for (let j = i + 1; j < nodeCount; j++) {
           const b = nodes[j];
           const dx = a.x - b.x;
           const dy = a.y - b.y;
           const distSq = dx * dx + dy * dy;
-          if (distSq > linkSq) continue;
+          if (distSq > linkSq || edgeIdx >= maxConstellationEdges) continue;
 
           const proxFactor = 1 - Math.sqrt(distSq) / linkDistance;
-          const bEnergy = Math.max(nodeTouchFloor[j], nodeIdle[j], nodeWaveFill[j]);
+          const bEnergy = Math.max(nodeTouchFloorBuf[j], idleIntensityBuf[j], nodeWaveFillBuf[j]);
           const pairEnergy = Math.max(aEnergy, bEnergy);
-          const pairCrest = Math.max(nodeWaveCrest[i], nodeWaveCrest[j]);
+          const pairCrest = Math.max(nodeWaveCrestBuf[i], nodeWaveCrestBuf[j]);
 
-          ctx.beginPath();
-          ctx.moveTo(a.x, a.y);
-          ctx.lineTo(b.x, b.y);
+          edgeStartX[edgeIdx] = a.x;
+          edgeStartY[edgeIdx] = a.y;
+          edgeEndX[edgeIdx] = b.x;
+          edgeEndY[edgeIdx] = b.y;
+          edgeCrest[edgeIdx] = pairCrest;
 
           if (pairEnergy > 0.04) {
-            const accent = pal.accents[aEnergy >= bEnergy ? a.accentIndex : b.accentIndex];
-            ctx.lineWidth = 1.15 + pairCrest * 0.7;
-            ctx.strokeStyle = rgba(
-              accent,
-              Math.min(
-                0.76,
-                proxFactor * (0.1 + pairEnergy * (pal.isDark ? 0.62 : 0.48) + pairCrest * 0.2),
-              ),
+            const cIdx = aEnergy >= bEnergy ? a.accentIndex : b.accentIndex;
+            const alpha = Math.min(
+              0.76,
+              proxFactor * (0.1 + pairEnergy * (pal.isDark ? 0.62 : 0.48) + pairCrest * 0.2),
             );
+            const bucket = quantizeBucket(alpha, 0.76, ALPHA_BUCKET_COUNT);
+            pushToBucket(activeEdgePool, cIdx * ALPHA_BUCKET_COUNT + bucket, edgeIdx);
           } else {
-            ctx.lineWidth = 0.9;
-            ctx.strokeStyle = rgba(
-              pal.isDark ? pal.ink : pal.line,
-              proxFactor * (pal.isDark ? 0.065 : 0.28),
-            );
+            const restBucket = quantizeBucket(proxFactor, 1, RESTING_EDGE_BUCKETS);
+            pushToBucket(restingEdgePool, restBucket, edgeIdx);
           }
-          ctx.stroke();
+          edgeIdx += 1;
         }
       }
 
-      // Draw vertices + idle/wave bloom rings + subtle cursor/touch vector links
-      for (let i = 0; i < nodes.length; i++) {
+      // Render batched resting edges (at most 4 stroke() calls)
+      ctx.lineWidth = 0.9;
+      for (let b = 0; b < RESTING_EDGE_BUCKETS; b++) {
+        let idx = restingEdgePool.heads[b];
+        if (idx === -1) continue;
+        ctx.beginPath();
+        while (idx !== -1) {
+          ctx.moveTo(edgeStartX[idx], edgeStartY[idx]);
+          ctx.lineTo(edgeEndX[idx], edgeEndY[idx]);
+          idx = restingEdgePool.next[idx];
+        }
+        ctx.strokeStyle = table.restingEdge[b];
+        ctx.stroke();
+      }
+
+      // Render batched illuminated edges
+      ctx.lineWidth = 1.35;
+      for (let b = 0; b < activeEdgePool.bucketCount; b++) {
+        let idx = activeEdgePool.heads[b];
+        if (idx === -1) continue;
+        ctx.beginPath();
+        while (idx !== -1) {
+          ctx.moveTo(edgeStartX[idx], edgeStartY[idx]);
+          ctx.lineTo(edgeEndX[idx], edgeEndY[idx]);
+          idx = activeEdgePool.next[idx];
+        }
+        ctx.strokeStyle = table.intense[b];
+        ctx.stroke();
+      }
+
+      // Pointer & touch vector links + node halos/cores batched cleanly
+      resetLinkedBucketPool(nodeGlowPool);
+      resetLinkedBucketPool(nodeCorePool);
+      ctx.beginPath();
+      let hasRestingNodes = false;
+
+      for (let i = 0; i < nodeCount; i++) {
         const n = nodes[i];
         const accent = pal.accents[n.accentIndex];
-        const touchNodeEnergy = nodeTouchFloor[i];
-        const e = Math.max(touchNodeEnergy, nodeIdle[i], nodeWaveFill[i]);
-        const crest = nodeWaveCrest[i];
+        const touchNodeEnergy = nodeTouchFloorBuf[i];
+        const e = Math.max(touchNodeEnergy, idleIntensityBuf[i], nodeWaveFillBuf[i]);
+        const crest = nodeWaveCrestBuf[i];
 
         if (n.energy > 0.12 && pointer.active > 0.05) {
           ctx.beginPath();
@@ -983,26 +1453,71 @@ function GeoBgCanvasEngine() {
         }
 
         if (e > 0.04) {
-          ctx.beginPath();
-          ctx.arc(n.x, n.y, n.radius + 9.5 * e + crest * 4, 0, Math.PI * 2);
-          ctx.fillStyle = rgba(accent, Math.min(0.32, e * 0.24 + crest * 0.12));
-          ctx.fill();
+          const glowAlpha = Math.min(0.32, e * 0.24 + crest * 0.12);
+          const gBucket = quantizeBucket(glowAlpha, 0.32, HALO_BUCKET_COUNT);
+          pushToBucket(nodeGlowPool, n.accentIndex * HALO_BUCKET_COUNT + gBucket, i);
 
-          if (nodeIdle[i] > 0.12) {
+          if (idleIntensityBuf[i] > 0.12) {
             ctx.beginPath();
-            ctx.arc(n.x, n.y, n.radius + 4.5 * nodeIdle[i], 0, Math.PI * 2);
-            ctx.strokeStyle = rgba(accent, Math.min(0.72, nodeIdle[i] * 0.62));
+            ctx.arc(n.x, n.y, n.radius + 4.5 * idleIntensityBuf[i], 0, Math.PI * 2);
+            ctx.strokeStyle = rgba(accent, Math.min(0.72, idleIntensityBuf[i] * 0.62));
             ctx.lineWidth = 1;
             ctx.stroke();
           }
-        }
 
+          const coreAlpha = Math.min(0.98, 0.34 + e * 0.66);
+          const cBucket = quantizeBucket(coreAlpha, 0.98, ALPHA_BUCKET_COUNT);
+          pushToBucket(nodeCorePool, n.accentIndex * ALPHA_BUCKET_COUNT + cBucket, i);
+        } else {
+          hasRestingNodes = true;
+        }
+      }
+
+      // Single batched draw for all resting nodes
+      if (hasRestingNodes) {
         ctx.beginPath();
-        ctx.arc(n.x, n.y, n.radius + e * 2.0 + crest * 0.9, 0, Math.PI * 2);
-        ctx.fillStyle =
-          e > 0.04
-            ? rgba(accent, Math.min(0.98, 0.34 + e * 0.66))
-            : rgba(pal.isDark ? pal.ink : pal.line, pal.isDark ? 0.14 : 0.42);
+        for (let i = 0; i < nodeCount; i++) {
+          const e = Math.max(nodeTouchFloorBuf[i], idleIntensityBuf[i], nodeWaveFillBuf[i]);
+          if (e > 0.04) continue;
+          const n = nodes[i];
+          ctx.moveTo(n.x + n.radius, n.y);
+          ctx.arc(n.x, n.y, n.radius, 0, Math.PI * 2);
+        }
+        ctx.fillStyle = table.baseNodeFill;
+        ctx.fill();
+      }
+
+      // Batched active node outer glows
+      for (let b = 0; b < nodeGlowPool.bucketCount; b++) {
+        let idx = nodeGlowPool.heads[b];
+        if (idx === -1) continue;
+        ctx.beginPath();
+        while (idx !== -1) {
+          const n = nodes[idx];
+          const e = Math.max(nodeTouchFloorBuf[idx], idleIntensityBuf[idx], nodeWaveFillBuf[idx]);
+          const r = n.radius + 9.5 * e + nodeWaveCrestBuf[idx] * 4;
+          ctx.moveTo(n.x + r, n.y);
+          ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+          idx = nodeGlowPool.next[idx];
+        }
+        ctx.fillStyle = table.nodeGlow[b];
+        ctx.fill();
+      }
+
+      // Batched active node bright cores
+      for (let b = 0; b < nodeCorePool.bucketCount; b++) {
+        let idx = nodeCorePool.heads[b];
+        if (idx === -1) continue;
+        ctx.beginPath();
+        while (idx !== -1) {
+          const n = nodes[idx];
+          const e = Math.max(nodeTouchFloorBuf[idx], idleIntensityBuf[idx], nodeWaveFillBuf[idx]);
+          const r = n.radius + e * 2 + nodeWaveCrestBuf[idx] * 0.9;
+          ctx.moveTo(n.x + r, n.y);
+          ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+          idx = nodeCorePool.next[idx];
+        }
+        ctx.fillStyle = table.intense[b];
         ctx.fill();
       }
 
@@ -1016,6 +1531,7 @@ function GeoBgCanvasEngine() {
       waves: readonly OverlayWaveState[],
     ) => {
       const pal = paletteRef.current;
+      const { table } = pal;
       const { centerX, centerY, rings } = radialGeo;
       const scrollAngle = scrollMotion.y * 0.00055 + scrollMotion.velocity * 0.0025;
       const pointerDistFromCenter = Math.hypot(pointer.x - centerX, pointer.y - centerY);
@@ -1028,101 +1544,113 @@ function GeoBgCanvasEngine() {
       const hasWaves = waves.length > 0;
       const pointerRadialPool = Math.min(260, Math.max(180, width * 0.18));
 
-      const ringCandidates = Array.from({ length: rings.length }, (_, idx) => idx);
+      ensureScratchCapacity(rings.length);
+      for (let i = 0; i < rings.length; i++) {
+        visibleIndicesBuf[i] = i;
+      }
       stepIdleGlowSystem(
         idleSystem,
         dt,
         isIdle && !prefersReducedMotion,
-        ringCandidates,
+        visibleIndicesBuf.subarray(0, rings.length),
         OVERLAY_IDLE_CONFIGS.radial,
       );
-      const idleMap = buildIdleIntensityMap(idleSystem);
+      const maxIdleGlow = fillIdleIntensityArray(idleSystem, idleIntensityBuf, idleAngleBuf);
 
       if (hasTouch && touchState.opacity > 0.02) {
-        const touchGrad = ctx.createRadialGradient(
-          touchState.x,
-          touchState.y,
-          6,
-          touchState.x,
-          touchState.y,
-          touchRadius * 1.1,
-        );
         const haloAlpha = (pal.isDark ? 0.115 : 0.065) * touchState.opacity * touchState.boost;
-        touchGrad.addColorStop(0, rgba(pal.accents[0], haloAlpha));
-        touchGrad.addColorStop(0.55, rgba(pal.accents[1], haloAlpha * 0.5));
-        touchGrad.addColorStop(1, "rgba(0,0,0,0)");
-        ctx.fillStyle = touchGrad;
-        ctx.fillRect(
-          touchState.x - touchRadius * 1.15,
-          touchState.y - touchRadius * 1.15,
-          touchRadius * 2.3,
-          touchRadius * 2.3,
-        );
+        blitSpotlightSprite(touchHaloSprite, touchState.x, touchState.y, touchRadius * 1.1, haloAlpha);
       }
 
-      // Subtle architectural crosshair axes
-      ctx.beginPath();
-      ctx.moveTo(0, centerY + 0.5);
-      ctx.lineTo(width, centerY + 0.5);
-      ctx.moveTo(centerX + 0.5, 0);
-      ctx.lineTo(centerX + 0.5, height);
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = rgba(pal.isDark ? pal.ink : pal.line, pal.isDark ? 0.045 : 0.28);
-      ctx.stroke();
+      // Blit pre-rendered architectural crosshair axes
+      ctx.drawImage(restingRadialCanvas, 0, 0, width, height);
 
-      // Blueprint crosshair (+) lattice that pulses with diagonal waves, mouse hover, or touch swipe
+      // Batched Blueprint crosshair (+) lattice
       const fillingEntry = hasWaves ? findLatestFillingWave() : null;
+      const fillingWaveId = fillingEntry ? fillingEntry.state.id : -1;
       let waveVisibleTotal = 0;
       let waveColoredCount = 0;
+
       if (hasWaves || pointer.active > 0.02 || hasTouch) {
-        const spacing = width < 640 ? 92 : 120;
         const arm = 7;
-        for (let gy = spacing * 0.5; gy < height; gy += spacing) {
-          for (let gx = spacing * 0.5; gx < width; gx += spacing) {
+        if (hasWaves) {
+          prepareStaticWaveDistances(
+            waveDistanceCache,
+            waves,
+            crosshairCount,
+            geometryEpoch * 10 + 4,
+            0,
+            (i) => crosshairX[i],
+            (i) => crosshairY[i],
+          );
+        }
+        resetLinkedBucketPool(crosshairPool);
+
+        for (let i = 0; i < crosshairCount; i++) {
+          const gx = crosshairX[i];
+          const gy = crosshairY[i];
+          let waveFill = 0;
+          let waveCrest = 0;
+
+          if (hasWaves) {
+            const sampled = sampleWavesFromCache(waveDistanceCache, waves, i, fillingWaveId);
+            waveFill = sampled.fill;
+            waveCrest = sampled.crest;
             if (fillingEntry) {
               waveVisibleTotal += 1;
-              if (evaluateWaveInfluence(gx, gy, fillingEntry.state).fill >= 0.08) {
+              if (sampled.latestFillingReached) {
                 waveColoredCount += 1;
               }
             }
-            const waveSample = hasWaves
-              ? sampleActiveWaves(gx, gy, waves)
-              : { fill: 0, crest: 0, oneShotAlpha: 0 };
-            const pointerGlow =
-              pointer.active > 0.02
-                ? computeProximityFalloff(gx - pointer.x, gy - pointer.y, pointerRadialPool) *
-                  pointer.active
-                : 0;
-            const touchGlow = hasTouch
-              ? sampleTouchSpotlightEnergy(touchState, gx, gy, touchRadius)
-              : 0;
-            const localFill = Math.max(waveSample.fill, pointerGlow * 0.85, Math.min(1, touchGlow));
-            if (localFill < 0.03) continue;
-
-            const accent = pal.accents[Math.abs(Math.round(gx + gy)) % 3];
-            const flareArm = arm + waveSample.crest * 5 + Math.max(pointerGlow, touchGlow) * 3.5;
-            ctx.beginPath();
-            ctx.moveTo(gx - flareArm, gy);
-            ctx.lineTo(gx + flareArm, gy);
-            ctx.moveTo(gx, gy - flareArm);
-            ctx.lineTo(gx, gy + flareArm);
-            ctx.lineWidth = 1.2 + waveSample.crest * 0.8 + Math.min(0.6, touchGlow * 0.45);
-            ctx.strokeStyle = rgba(
-              accent,
-              Math.min(
-                0.82,
-                localFill * (pal.isDark ? 0.62 : 0.5) + waveSample.crest * 0.22,
-              ),
-            );
-            ctx.stroke();
           }
+
+          const pointerGlow =
+            pointer.active > 0.02
+              ? computeProximityFalloff(gx - pointer.x, gy - pointer.y, pointerRadialPool) *
+                pointer.active
+              : 0;
+          const touchGlow = hasTouch
+            ? sampleTouchSpotlightEnergy(touchState, gx, gy, touchRadius)
+            : 0;
+          const localFill = Math.max(waveFill, pointerGlow * 0.85, Math.min(1, touchGlow));
+          if (localFill < 0.03) continue;
+
+          const cIdx = Math.abs(Math.round(gx + gy)) % 3;
+          crosshairFlareArm[i] = arm + waveCrest * 5 + Math.max(pointerGlow, touchGlow) * 3.5;
+          crosshairLineW[i] = 1.2 + waveCrest * 0.8 + Math.min(0.6, touchGlow * 0.45);
+          const alpha = Math.min(
+            0.82,
+            localFill * (pal.isDark ? 0.62 : 0.5) + waveCrest * 0.22,
+          );
+          const bucket = quantizeBucket(alpha, 0.82, ALPHA_BUCKET_COUNT);
+          pushToBucket(crosshairPool, cIdx * ALPHA_BUCKET_COUNT + bucket, i);
+        }
+
+        ctx.lineWidth = 1.45;
+        for (let b = 0; b < crosshairPool.bucketCount; b++) {
+          let idx = crosshairPool.heads[b];
+          if (idx === -1) continue;
+          ctx.beginPath();
+          while (idx !== -1) {
+            const gx = crosshairX[idx];
+            const gy = crosshairY[idx];
+            const flare = crosshairFlareArm[idx];
+            ctx.moveTo(gx - flare, gy);
+            ctx.lineTo(gx + flare, gy);
+            ctx.moveTo(gx, gy - flare);
+            ctx.lineTo(gx, gy + flare);
+            idx = crosshairPool.next[idx];
+          }
+          ctx.strokeStyle = table.intense[b];
+          ctx.stroke();
         }
       }
+
       if (fillingEntry) {
         reportWaveTileProgress(fillingEntry, waveVisibleTotal, waveColoredCount);
       }
 
-      let maxIdleGlow = 0;
+      let activeDash = false;
       for (let i = 0; i < rings.length; i++) {
         const ring = rings[i];
         const rotation =
@@ -1131,7 +1659,6 @@ function GeoBgCanvasEngine() {
           (prefersReducedMotion ? 0 : elapsed * 0.03 * ring.speedFactor);
         const accent = pal.accents[ring.accentIndex];
 
-        // Proximity glow when cursor or fingertip + trail hovers near this ring's radius
         const ringDelta = Math.abs(pointerDistFromCenter - ring.radius);
         const pointerRingEnergy =
           pointer.active > 0.02 ? Math.max(0, 1 - ringDelta / 92) * pointer.active : 0;
@@ -1157,12 +1684,9 @@ function GeoBgCanvasEngine() {
         }
         const cursorRingEnergy = Math.min(1.1, Math.max(pointerRingEnergy, touchRingEnergy));
 
-        // Smooth ambient idle glow when static
-        const idleSpark = idleMap.get(i);
-        const idleRingEnergy = idleSpark?.intensity ?? 0;
-        if (idleRingEnergy > maxIdleGlow) maxIdleGlow = idleRingEnergy;
+        const idleRingEnergy = idleIntensityBuf[i];
+        const idleAngle = idleAngleBuf[i];
 
-        // Sample wave along ring's upper-left-to-lower-right diagonal chord
         let waveRingFill = 0;
         let waveRingCrest = 0;
         if (hasWaves) {
@@ -1181,9 +1705,14 @@ function GeoBgCanvasEngine() {
         }
         const ringEnergy = Math.max(cursorRingEnergy, idleRingEnergy, waveRingFill);
 
-        // Full base hairline ring
-        ctx.save();
-        ctx.setLineDash(ring.dash);
+        // Full base hairline ring (avoids ctx.save()/ctx.restore() overhead)
+        if (ring.dash.length > 0) {
+          ctx.setLineDash(ring.dash);
+          activeDash = true;
+        } else if (activeDash) {
+          ctx.setLineDash([]);
+          activeDash = false;
+        }
         ctx.beginPath();
         ctx.arc(centerX, centerY, ring.radius, 0, Math.PI * 2);
         ctx.lineWidth = 1 + waveRingCrest * 0.8 + idleRingEnergy * 0.45;
@@ -1195,7 +1724,11 @@ function GeoBgCanvasEngine() {
               )
             : rgba(pal.isDark ? pal.ink : pal.line, pal.isDark ? 0.055 : 0.32);
         ctx.stroke();
-        ctx.restore();
+
+        if (activeDash) {
+          ctx.setLineDash([]);
+          activeDash = false;
+        }
 
         // Rotating accent arc segment
         ctx.beginPath();
@@ -1224,9 +1757,8 @@ function GeoBgCanvasEngine() {
             : rgba(pal.isDark ? pal.ink : pal.line, pal.isDark ? 0.05 : 0.24);
         ctx.stroke();
 
-        // Smooth ambient idle orbital arc + crosshair flare on glowing radial rings
-        if (idleSpark && idleRingEnergy > 0.02) {
-          const sweepAngle = idleSpark.angle + elapsed * 0.16 * ring.speedFactor;
+        if (idleRingEnergy > 0.02) {
+          const sweepAngle = idleAngle + elapsed * 0.16 * ring.speedFactor;
           const halfSpan = 0.34 + idleRingEnergy * 0.44;
 
           ctx.beginPath();
@@ -1238,7 +1770,6 @@ function GeoBgCanvasEngine() {
           ctx.strokeStyle = rgba(accent, idleRingEnergy * (pal.isDark ? 0.86 : 0.68));
           ctx.stroke();
 
-          // Focal crosshair (+) node & soft circular bloom riding the illuminated arc
           const fx = centerX + Math.cos(sweepAngle) * ring.radius;
           const fy = centerY + Math.sin(sweepAngle) * ring.radius;
           ctx.beginPath();
@@ -1257,7 +1788,6 @@ function GeoBgCanvasEngine() {
           ctx.stroke();
         }
 
-        // Cursor-aligned glowing arc indicator
         if (pointerRingEnergy > 0.1) {
           ctx.beginPath();
           ctx.arc(centerX, centerY, ring.radius, pointerAngle - 0.24, pointerAngle + 0.24);
@@ -1269,7 +1799,6 @@ function GeoBgCanvasEngine() {
           ctx.stroke();
         }
 
-        // Touch-aligned glowing arc indicator
         if (touchRingEnergy > 0.08 && touchState.opacity > 0.02) {
           ctx.beginPath();
           ctx.arc(centerX, centerY, ring.radius, touchAngle - 0.28, touchAngle + 0.28);
@@ -1322,26 +1851,29 @@ function GeoBgCanvasEngine() {
       }
     };
 
-    // --- Visibility & Resource-Aware RAF Loop ---
-    let rafId = 0;
+    // --- Unified GSAP Ticker + Visibility & Viewport-Intersection Pacing ---
+    let tickerActive = false;
+    let isInViewport = true;
     let lastTime = performance.now();
     const startTime = lastTime;
 
-    const stopLoop = () => {
-      if (rafId) {
-        window.cancelAnimationFrame(rafId);
-        rafId = 0;
+    const detachTicker = () => {
+      if (tickerActive) {
+        gsap.ticker.remove(onTicker);
+        tickerActive = false;
       }
     };
 
-    const tick = (now: number) => {
+    const onTicker = () => {
+      const now = performance.now();
       const hasWaves = activeWaves.length > 0;
       if (
         document.hidden ||
+        !isInViewport ||
         (overlayRef.current === "none" && !hasWaves) ||
         (prefersReducedMotion && !hasWaves)
       ) {
-        rafId = 0;
+        detachTicker();
         if (overlayRef.current === "none" && !hasWaves) {
           resetTouchSpotlight(touchState);
           syncTouchDataAttrs();
@@ -1355,46 +1887,43 @@ function GeoBgCanvasEngine() {
         }
         return;
       }
-      const rawDt = Math.max(0.001, (now - lastTime) / 1000);
+
+      const rawDt = Math.max(0.0005, (now - lastTime) / 1000);
       const dt = Math.min(0.05, rawDt);
       lastTime = now;
       const elapsed = (now - startTime) / 1000;
 
-      // Advance mobile touch spotlight, 8-point swipe trail, and ease-out post-lift fade in refs
       stepTouchSpotlight(touchState, Math.min(0.1, rawDt));
       syncTouchDataAttrs();
 
-      // Decay scroll velocity smoothly back toward 0 when user stops scrolling
+      // Frame-rate-independent scroll velocity decay (matches 0.90/frame @ 60Hz cleanly at 90Hz/120Hz)
       if (Math.abs(scrollMotion.velocity) > 0.05 && now - lastScrollTime > 90) {
-        scrollMotion.velocity *= 0.9;
+        scrollMotion.velocity *= Math.exp(-6.3 * dt);
       }
 
-      // Page is considered static/idle once pointer/touch & scroll have been still for IDLE_DELAY_MS
       const isIdle =
         !touchState.touching &&
         now - lastActivityTime >= IDLE_DELAY_MS &&
         Math.abs(scrollMotion.velocity) < 0.2;
       if (isIdle && !wasIdle) {
         wasIdle = true;
-        // Gently soften the stationary cursor halo so ambient random glows take center stage
         setPointerActive(0);
       } else if (!isIdle && wasIdle) {
         wasIdle = false;
       }
 
       drawFrame(dt, elapsed, isIdle);
-      rafId = window.requestAnimationFrame(tick);
     };
 
     const syncLoopState = () => {
       const hasWaves = activeWaves.length > 0;
-      if (document.hidden) {
-        stopLoop();
+      if (document.hidden || !isInViewport) {
+        detachTicker();
         setRenderState("paused");
         return;
       }
       if (overlayRef.current === "none" && !hasWaves) {
-        stopLoop();
+        detachTicker();
         resetTouchSpotlight(touchState);
         syncTouchDataAttrs();
         ctx.clearRect(0, 0, width, height);
@@ -1402,15 +1931,16 @@ function GeoBgCanvasEngine() {
         return;
       }
       if (prefersReducedMotion && !hasWaves) {
-        stopLoop();
+        detachTicker();
         drawFrame(0.016, 0, false);
         setRenderState("static");
         return;
       }
-      if (!rafId) {
+      if (!tickerActive) {
         lastTime = performance.now();
         setRenderState("active");
-        rafId = window.requestAnimationFrame(tick);
+        gsap.ticker.add(onTicker);
+        tickerActive = true;
       }
     };
 
@@ -1419,7 +1949,6 @@ function GeoBgCanvasEngine() {
       const oneShotGrid = overlayRef.current === "none";
       const waveState = createOverlayWave(waveSeq, origin, width, height, oneShotGrid);
 
-      // Supersede haptic output of older concurrent waves so only the newest wave drives tactile rhythm
       for (let i = 0; i < activeWaves.length; i++) {
         activeWaves[i].haptics.hapticsFinished = true;
       }
@@ -1430,8 +1959,6 @@ function GeoBgCanvasEngine() {
         waveState.source === "manual",
       );
 
-      // Auto-press waves check userActivation safely and fire no synchronous click tick;
-      // manual clicks fire a synchronous 4ms opening tick in the handler so audio/visual listeners also pulse cleanly.
       const timeline = gsap.timeline({
         onComplete: () => {
           hapticsTracker.hapticsFinished = true;
@@ -1441,8 +1968,6 @@ function GeoBgCanvasEngine() {
         },
       });
 
-      // Stage 1: Diagonal sweep from top-left origin to bottom-right corner (1.45s, power2.inOut)
-      // Stage 2: Hold full-screen illumination (~0.25s), then fade smoothly back to baseline (0.85s, power2.out)
       timeline
         .to(waveState, {
           progress: waveState.span + WAVE_END_PADDING,
@@ -1485,6 +2010,20 @@ function GeoBgCanvasEngine() {
       cancelWaveHapticsRef.current?.(false);
     };
 
+    let intersectionObserver: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== "undefined") {
+      intersectionObserver = new IntersectionObserver(
+        (entries) => {
+          const entry = entries[0];
+          if (!entry) return;
+          isInViewport = entry.isIntersecting;
+          syncLoopState();
+        },
+        { threshold: 0.01 },
+      );
+      intersectionObserver.observe(canvas);
+    }
+
     window.addEventListener("resize", onResize, { passive: true });
     window.addEventListener("pointermove", onPointerMove, { passive: true });
     window.addEventListener("pointerleave", onPointerLeave, { passive: true });
@@ -1497,7 +2036,6 @@ function GeoBgCanvasEngine() {
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("barba:beforeLeave", onBeforeLeave);
 
-    // Expose hook so overlay changes from React immediately trigger syncLoopState
     const onOverlaySync = () => {
       if (overlayRef.current === "none") {
         cancelWaveHapticsRef.current?.(true);
@@ -1510,6 +2048,7 @@ function GeoBgCanvasEngine() {
 
     return () => {
       registerOverlayWaveHandler(null);
+      rebuildSpritesAndCacheRef.current = null;
       cancelWaveHapticsRef.current?.(false);
       cancelWaveHapticsRef.current = null;
       activeWaves.forEach((entry) => {
@@ -1519,7 +2058,8 @@ function GeoBgCanvasEngine() {
       activeWaves = [];
       idleSystem.sparks.length = 0;
       resetTouchSpotlight(touchState);
-      stopLoop();
+      detachTicker();
+      intersectionObserver?.disconnect();
       window.clearTimeout(resizeTimer);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("pointermove", onPointerMove);
@@ -1538,7 +2078,6 @@ function GeoBgCanvasEngine() {
     };
   }, []);
 
-  // Trigger immediate sync when overlay or theme changes without tearing down the persistent canvas
   useEffect(() => {
     window.dispatchEvent(new Event("geo-bg:sync"));
   }, [overlay, paletteRevision]);

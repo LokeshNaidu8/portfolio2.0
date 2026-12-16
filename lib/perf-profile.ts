@@ -118,6 +118,47 @@ export function shouldSkipFrame(opts: {
   return false;
 }
 
+/**
+ * Adaptive 2D background canvas pixelRatio cap:
+ * - Returns 1 on low-end hardware (<= 4 CPU cores or <= 4 GB RAM, software WebGL, or reduced motion)
+ * - Caps medium mobile viewports at 1.25 and high-end displays at 1.5 to reduce fill-rate.
+ */
+export function computeCanvasPixelRatio(
+  signals: PerformanceSignals & { devicePixelRatio?: number },
+): number {
+  const safeDpr = Math.max(
+    1,
+    Number.isFinite(signals.devicePixelRatio) ? (signals.devicePixelRatio ?? 1) : 1,
+  );
+  if (signals.prefersReducedMotion) return 1;
+
+  const tier = detectPerformanceTier(signals);
+  if (tier === "low") return 1;
+  if (tier === "medium" && (signals.isCoarsePointer || (signals.viewportWidth ?? 1440) < 768)) {
+    return Math.min(safeDpr, 1.25);
+  }
+  return Math.min(safeDpr, 1.5);
+}
+
+/**
+ * Frame-rate-independent exponential smoothing factor (`1 - exp(-speed * dt)`),
+ * clamped cleanly to avoid large jumps after tab switches.
+ */
+export function computeDampFactor(speed: number, dtSec: number): number {
+  const clampedDt = Math.min(0.05, Math.max(0.0005, Number.isFinite(dtSec) ? dtSec : 0.016));
+  const safeSpeed = Math.max(0, Number.isFinite(speed) ? speed : 0);
+  return 1 - Math.exp(-safeSpeed * clampedDt);
+}
+
+export function applyDamp(
+  current: number,
+  target: number,
+  speed: number,
+  dtSec: number,
+): number {
+  return current + (target - current) * computeDampFactor(speed, dtSec);
+}
+
 export function readBrowserPerformanceTier(isSoftwareGl: boolean): PerformanceTier {
   if (typeof window === "undefined") return "medium";
   const nav = window.navigator as Navigator & { deviceMemory?: number };
@@ -128,5 +169,19 @@ export function readBrowserPerformanceTier(isSoftwareGl: boolean): PerformanceTi
     isCoarsePointer: window.matchMedia?.("(pointer: coarse)").matches ?? false,
     viewportWidth: window.innerWidth,
     prefersReducedMotion: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false,
+  });
+}
+
+export function readAdaptiveCanvasPixelRatio(isSoftwareGl = false): number {
+  if (typeof window === "undefined") return 1;
+  const nav = window.navigator as Navigator & { deviceMemory?: number };
+  return computeCanvasPixelRatio({
+    isSoftwareGl,
+    hardwareConcurrency: typeof nav.hardwareConcurrency === "number" ? nav.hardwareConcurrency : undefined,
+    deviceMemory: typeof nav.deviceMemory === "number" ? nav.deviceMemory : undefined,
+    isCoarsePointer: window.matchMedia?.("(pointer: coarse)").matches ?? false,
+    viewportWidth: window.innerWidth,
+    prefersReducedMotion: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false,
+    devicePixelRatio: window.devicePixelRatio || 1,
   });
 }
