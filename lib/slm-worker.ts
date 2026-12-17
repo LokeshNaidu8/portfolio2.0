@@ -1,7 +1,12 @@
 /// <reference lib="webworker" />
 
 import { env, pipeline } from "@huggingface/transformers";
-import { buildSystemPrompt } from "./lokeshProfile";
+import {
+  buildFocusedSlmSystemPrompt,
+  cleanSlmOutput,
+  sanitizeChatHistoryForSlm,
+  validateOrRepairSlmReply,
+} from "./lokibot-engine";
 
 // Always fetch quantized ONNX weights from Hugging Face Hub in browser cache (zero server keys)
 env.allowLocalModels = false;
@@ -14,7 +19,8 @@ type WorkerInMessage =
   | {
       type: "generate";
       id: string;
-      history: Array<{ role: "user" | "assistant"; content: string }>;
+      welcomeText?: string;
+      history: Array<{ id?: string; role: "user" | "assistant"; content: string }>;
     };
 
 type TextGenPipe = (
@@ -123,36 +129,55 @@ self.addEventListener("message", async (event: MessageEvent<WorkerInMessage>) =>
   if (data.type === "generate") {
     try {
       const pipe = await ensureModel();
-      const recentHistory = data.history.slice(-4);
+      const sanitizedHistory = sanitizeChatHistoryForSlm(data.history, data.welcomeText, 4);
+      const latestUserMsg =
+        [...sanitizedHistory].reverse().find((m) => m.role === "user")?.content ??
+        data.history[data.history.length - 1]?.content ??
+        "";
+
+      const previousAssistantReplies = sanitizedHistory
+        .filter((m) => m.role === "assistant")
+        .map((m) => m.content);
+
       const messages = [
-        { role: "system", content: buildSystemPrompt() },
-        ...recentHistory,
+        { role: "system", content: buildFocusedSlmSystemPrompt(latestUserMsg) },
+        ...(sanitizedHistory.length > 0
+          ? sanitizedHistory
+          : [{ role: "user" as const, content: latestUserMsg }]),
       ];
 
       const output = await pipe(messages, {
-        max_new_tokens: 130,
-        temperature: 0.35,
+        max_new_tokens: 140,
+        temperature: 0.45,
         do_sample: true,
         top_p: 0.9,
+        repetition_penalty: 1.18,
+        return_full_text: false,
       });
 
       const first = output?.[0]?.generated_text;
-      let reply = "";
+      let rawReply = "";
       if (Array.isArray(first)) {
         const lastMsg = first[first.length - 1];
-        reply = typeof lastMsg?.content === "string" ? lastMsg.content.trim() : "";
+        if (lastMsg?.role === "assistant" && typeof lastMsg?.content === "string") {
+          rawReply = lastMsg.content;
+        }
       } else if (typeof first === "string") {
-        reply = first.trim();
+        rawReply = first;
       }
 
-      if (!reply) {
-        throw new Error("Empty local SLM generation");
-      }
+      const validated = validateOrRepairSlmReply({
+        rawReply: cleanSlmOutput(rawReply),
+        userPrompt: latestUserMsg,
+        previousAssistantReplies,
+        welcomeText: data.welcomeText,
+      });
 
       self.postMessage({
         type: "result",
         id: data.id,
-        text: reply,
+        text: validated.text,
+        engine: validated.engine,
         device: activeDevice,
       });
     } catch (err) {

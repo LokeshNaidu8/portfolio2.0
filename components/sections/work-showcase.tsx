@@ -5,14 +5,13 @@ import { Code2, ExternalLink, Loader2, Sparkles } from "lucide-react";
 import { CipherText } from "@/components/ui/cipher-text";
 import { Icon } from "@/components/ui/icon";
 import { triggerHaptic } from "@/lib/haptics";
-import { FEATURED_PROJECTS, type ProjectCategory } from "@/lib/site";
+import {
+  FEATURED_PROJECTS,
+  getAvailableProjectCategories,
+  type ProjectCategory,
+} from "@/lib/site";
 
-const CATEGORIES: Array<"All" | ProjectCategory> = [
-  "All",
-  "Backend & Pipelines",
-  "Full-Stack",
-  "AI & 3D",
-];
+const CATEGORIES = getAvailableProjectCategories();
 
 function ProjectSkeletonCard() {
   return (
@@ -125,16 +124,16 @@ export function WorkShowcase() {
           aria-live="polite"
           aria-label="Loading filtered projects"
           data-testid="work-showcase-loading"
-          className="grid gap-6 md:grid-cols-2 lg:grid-cols-3"
+          className="grid gap-6 md:grid-cols-2"
         >
-          {Array.from({ length: 3 }).map((_, idx) => (
+          {Array.from({ length: 2 }).map((_, idx) => (
             <ProjectSkeletonCard key={idx} />
           ))}
         </div>
       ) : (
         <div
           key={deferredCategory}
-          className="grid gap-6 md:grid-cols-2 lg:grid-cols-3"
+          className="grid gap-6 md:grid-cols-2"
         >
           {filtered.map((project) => {
             const hue = project.accentHue;

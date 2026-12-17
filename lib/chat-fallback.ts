@@ -6,14 +6,23 @@ export type FallbackResponse = {
   includeChaiLink?: boolean;
 };
 
+export type FallbackOptions = {
+  previousReplies?: string[];
+};
+
 /**
  * Strictly grounded instant responder used while the browser SLM warms up,
- * on devices without WebGPU, or in instant mode. Zero hallucinations: anything
- * outside LOKESH_PROFILE gets a witty, honest deflection.
+ * on devices without WebGPU, or as a verified guardrail when tiny browser SLMs
+ * repeat/hallucinate. Zero hallucinations: anything outside LOKESH_PROFILE gets
+ * a witty, honest deflection.
  */
-export function generateGroundedReply(rawInput: string): FallbackResponse {
+export function generateGroundedReply(
+  rawInput: string,
+  options: FallbackOptions = {},
+): FallbackResponse {
   const q = rawInput.toLowerCase().trim();
   const { identity, professional, personal } = LOKESH_PROFILE;
+  const previousReplies = options.previousReplies ?? [];
 
   if (!q) {
     return {
@@ -21,15 +30,18 @@ export function generateGroundedReply(rawInput: string): FallbackResponse {
     };
   }
 
-  // Greetings
-  if (/^(hi|hello|hey|yo|namaste|sup|hola)\b/.test(q) && q.length < 30) {
+  // Greetings (distinct from the initial welcome banner so "Hey there" never feels repeated)
+  if (/^(hi|hello|hey|yo|namaste|sup|hola|good morning|good evening|good afternoon)\b/.test(q) && q.length < 36) {
     return {
-      text: `Hey there! I'm LokiBot — Lokesh Naidu's 100% client-side AI sidekick. Ask me about his Python & AWS Kinesis/SQS architecture, his 5-year journey, his hobbies, or hit me with "Drop the resume!"`,
+      text: `Hey! Good to have you here. Lokesh is currently working at ${professional.currentRole.company} as a ${professional.currentRole.title} in Mumbai, scaling AWS Kinesis/SQS and Django systems. Ask me about his tech stack, career journey, fun facts, or hit "Drop the resume!"`,
     };
   }
 
-  // Resume / CV request
-  if (/(resume|cv|pdf|download|hire|hiring|job|role|open to work|available)/.test(q)) {
+  // Resume / CV / hiring request (matched before experience unless clearly asking about current role/job history)
+  if (
+    /(resume|cv|pdf|download|hire|hiring|open to work|available)/.test(q) ||
+    (/\b(job|role)\b/.test(q) && !/(current|now|working|searchiq|jeena|mirats|experience|career|previous|last)/.test(q))
+  ) {
     return {
       text: `Coming right up! ${identity.name} is ${identity.availability.charAt(0).toLowerCase()}${identity.availability.slice(1)} Grab his latest Resume PDF right below, or reach him at ${identity.email} / ${identity.phone}.`,
       includeResumeCard: true,
@@ -66,7 +78,7 @@ export function generateGroundedReply(rawInput: string): FallbackResponse {
 
   // Current / last company / experience / career / years
   if (
-    /(experience|career|work|company|searchiq|jeena|mirats|years|background|journey|lead|team|last job|current)/.test(
+    /(experience|career|work|company|searchiq|jeena|mirats|years|background|journey|lead|team|last job|current|role)/.test(
       q,
     )
   ) {
@@ -83,11 +95,20 @@ export function generateGroundedReply(rawInput: string): FallbackResponse {
     };
   }
 
-  // Fun facts / quirks
+  // Fun facts / quirks (rotates past already-shown facts when asked repeatedly)
   if (/(fun fact|quirk|interesting|secret|personality|funny|joke|origin|pre-ai|claude code)/.test(q)) {
-    const fact = personal.funFacts[Math.floor(q.length % personal.funFacts.length)];
+    const unseen = personal.funFacts.find(
+      (f) => !previousReplies.some((prev) => prev.includes(f)),
+    );
+    const fact =
+      unseen ?? personal.funFacts[Math.floor(q.length % personal.funFacts.length)];
+    const includeOrigin = !previousReplies.some((prev) =>
+      prev.includes(professional.codingOriginStory),
+    );
     return {
-      text: `Fun fact: ${fact} Plus, ${professional.codingOriginStory}`,
+      text: includeOrigin
+        ? `Fun fact: ${fact} Plus, ${professional.codingOriginStory}`
+        : `Another fun fact: ${fact}`,
     };
   }
 

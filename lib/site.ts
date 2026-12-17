@@ -149,7 +149,7 @@ export type ShowcaseProject = {
 };
 
 /**
- * Editable showcase projects for the /work page.
+ * Editable personal showcase projects for the /work page.
  * Swap or append your own GitHub repos and live demos right here.
  */
 export const FEATURED_PROJECTS: ShowcaseProject[] = [
@@ -189,30 +189,6 @@ export const FEATURED_PROJECTS: ShowcaseProject[] = [
     featured: true,
   },
   {
-    id: "enterprise-logistics-erp",
-    title: "Logistics ERP API Engine",
-    category: "Backend & Pipelines",
-    year: "2022 – 2023",
-    tagline: "Tamed legacy MS-SQL joins until response times apologized.",
-    description:
-      "JWT-secured Django REST Framework API layer and custom ORM serializers built at Jeena & Company to power mission-critical enterprise logistics workflows.",
-    stack: ["Python", "Django", "DRF", "MS-SQL", "JWT Auth", "Custom ORM"],
-    accentHue: 158,
-    githubUrl: "https://github.com/LokeshNaidu8",
-  },
-  {
-    id: "people-and-job-portals",
-    title: "People's Portal & Job Portal",
-    category: "Full-Stack",
-    year: "2021 – 2022",
-    tagline: "Led 12 devs so HR never had to wrestle another spreadsheet.",
-    description:
-      "Full-stack internal suite for managing employees, job openings, automated salary slips, and invoices using React.js, Django REST Framework, and Firebase.",
-    stack: ["React.js", "ES6 JS", "Django DRF", "Firebase", "REST APIs"],
-    accentHue: 334,
-    githubUrl: "https://github.com/LokeshNaidu8",
-  },
-  {
     id: "pre-ai-flask-portfolio",
     title: "Hand-Coded Flask Portfolio (V1)",
     category: "Full-Stack",
@@ -238,6 +214,19 @@ export const FEATURED_PROJECTS: ShowcaseProject[] = [
     githubUrl: "https://github.com/LokeshNaidu8",
   },
 ];
+
+const ORDERED_PROJECT_CATEGORIES: ProjectCategory[] = [
+  "Backend & Pipelines",
+  "Full-Stack",
+  "AI & 3D",
+];
+
+export function getAvailableProjectCategories(
+  projects: ShowcaseProject[] = FEATURED_PROJECTS,
+): Array<"All" | ProjectCategory> {
+  const present = new Set(projects.map((p) => p.category));
+  return ["All", ...ORDERED_PROJECT_CATEGORIES.filter((cat) => present.has(cat))];
+}
 
 export type SocialPlatform = {
   id: string;

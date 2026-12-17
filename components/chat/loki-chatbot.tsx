@@ -17,6 +17,10 @@ import {
 } from "lucide-react";
 import { CHAT_STARTER_PROMPTS } from "@/lib/lokeshProfile";
 import { generateGroundedReply } from "@/lib/chat-fallback";
+import {
+  sanitizeChatHistoryForSlm,
+  validateOrRepairSlmReply,
+} from "@/lib/lokibot-engine";
 import { triggerHaptic } from "@/lib/haptics";
 import { SITE } from "@/lib/site";
 
@@ -58,7 +62,9 @@ export function LokiChatbot() {
   const [slmNotice, setSlmNotice] = useState("");
 
   const workerRef = useRef<Worker | null>(null);
-  const pendingFallbackRef = useRef<Map<string, string>>(new Map());
+  const pendingFallbackRef = useRef<
+    Map<string, { prompt: string; previousReplies: string[] }>
+  >(new Map());
   const listRef = useRef<HTMLDivElement>(null);
 
   // Auto-scroll chat feed cleanly inside its own container
@@ -110,9 +116,16 @@ export function LokiChatbot() {
           setSlmState("error");
           setSlmNotice("Local SLM download unavailable here — staying on instant grounded mode!");
         } else if (msg.type === "result") {
-          const rawPrompt = pendingFallbackRef.current.get(msg.id) ?? "";
+          const pending = pendingFallbackRef.current.get(msg.id);
           pendingFallbackRef.current.delete(msg.id);
-          const meta = generateGroundedReply(rawPrompt);
+          const rawPrompt = pending?.prompt ?? "";
+          const previousReplies = pending?.previousReplies ?? [];
+          const verified = validateOrRepairSlmReply({
+            rawReply: typeof msg.text === "string" ? msg.text : "",
+            userPrompt: rawPrompt,
+            previousAssistantReplies: previousReplies,
+            welcomeText: INITIAL_MESSAGES[0].content,
+          });
           setIsTyping(false);
           triggerHaptic("micro");
           setMessages((prev) => [
@@ -120,16 +133,18 @@ export function LokiChatbot() {
             {
               id: msg.id,
               role: "assistant",
-              content: msg.text,
-              engine: "slm",
-              includeResumeCard: meta.includeResumeCard,
-              includeChaiLink: meta.includeChaiLink,
+              content: verified.text,
+              engine: msg.engine === "grounded" ? "grounded" : verified.engine,
+              includeResumeCard: verified.includeResumeCard,
+              includeChaiLink: verified.includeChaiLink,
             },
           ]);
         } else if (msg.type === "generate-error") {
-          const rawPrompt = pendingFallbackRef.current.get(msg.id) ?? "";
+          const pending = pendingFallbackRef.current.get(msg.id);
           pendingFallbackRef.current.delete(msg.id);
-          const fallback = generateGroundedReply(rawPrompt);
+          const rawPrompt = pending?.prompt ?? "";
+          const previousReplies = pending?.previousReplies ?? [];
+          const fallback = generateGroundedReply(rawPrompt, { previousReplies });
           setIsTyping(false);
           triggerHaptic("micro");
           setMessages((prev) => [
@@ -174,21 +189,30 @@ export function LokiChatbot() {
     setIsTyping(true);
 
     const replyId = `a-${Date.now() + 1}`;
+    const previousReplies = messages
+      .filter((m) => m.role === "assistant" && m.id !== "welcome")
+      .map((m) => m.content);
 
     // If the open-source browser SLM is loaded and ready, run inference inside the Web Worker!
     if (slmState === "ready" && workerRef.current) {
-      pendingFallbackRef.current.set(replyId, trimmed);
+      pendingFallbackRef.current.set(replyId, { prompt: trimmed, previousReplies });
+      const cleanHistory = sanitizeChatHistoryForSlm(
+        nextHistory,
+        INITIAL_MESSAGES[0].content,
+        4,
+      );
       workerRef.current.postMessage({
         type: "generate",
         id: replyId,
-        history: nextHistory.map((m) => ({ role: m.role, content: m.content })),
+        welcomeText: INITIAL_MESSAGES[0].content,
+        history: cleanHistory,
       });
       return;
     }
 
     // Instant grounded responder while SLM is idle/loading (short natural typing beat)
     window.setTimeout(() => {
-      const grounded = generateGroundedReply(trimmed);
+      const grounded = generateGroundedReply(trimmed, { previousReplies });
       setIsTyping(false);
       triggerHaptic("micro");
       setMessages((prev) => [

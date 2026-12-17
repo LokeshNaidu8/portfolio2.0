@@ -8,6 +8,7 @@ import {
   EDUCATION,
   EXPERIENCE,
   FEATURED_PROJECTS,
+  getAvailableProjectCategories,
   LANGUAGES,
   NAV,
   SITE,
@@ -47,12 +48,30 @@ test("EXPERIENCE contains all 3 verified roles from resume", () => {
   );
 });
 
-test("FEATURED_PROJECTS covers all 3 filterable categories and features NotionCraft", () => {
-  assert.ok(FEATURED_PROJECTS.length >= 6);
-  const categories = new Set(FEATURED_PROJECTS.map((p) => p.category));
-  assert.ok(categories.has("Backend & Pipelines"));
-  assert.ok(categories.has("Full-Stack"));
-  assert.ok(categories.has("AI & 3D"));
+test("FEATURED_PROJECTS contains only personal projects and excludes company-owned projects", () => {
+  assert.equal(FEATURED_PROJECTS.length, 4);
+  assert.equal(
+    FEATURED_PROJECTS.some(
+      (p) => p.id === "enterprise-logistics-erp" || /Logistics ERP/i.test(p.title),
+    ),
+    false,
+  );
+  assert.equal(
+    FEATURED_PROJECTS.some(
+      (p) => p.id === "people-and-job-portals" || /People's Portal/i.test(p.title),
+    ),
+    false,
+  );
+
+  const availableCategories = getAvailableProjectCategories();
+  assert.deepEqual(availableCategories, ["All", "Full-Stack", "AI & 3D"]);
+  for (const cat of availableCategories) {
+    if (cat === "All") continue;
+    assert.ok(
+      FEATURED_PROJECTS.some((p) => p.category === cat),
+      `Category tab ${cat} must have at least one project`,
+    );
+  }
 
   const flagship = FEATURED_PROJECTS[0];
   assert.equal(flagship.id, "notion-craft");
