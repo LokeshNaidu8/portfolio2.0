@@ -4,270 +4,163 @@ import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { TransitionLink } from "@/components/transition/transition-link";
 import { ResumeDownloadLink } from "@/components/ui/resume-download-link";
-import { Progress } from "@heroui/react";
+import { useLokiBot } from "@/components/chat/lokibot-provider";
+import { GemmaDownloadVisualizer } from "@/components/chat/gemma-download-visualizer";
+import { LokiBotMascot, type LokiBotMascotMode } from "@/components/LokiBotMascot";
 import {
-  Bot,
   Coffee,
   Cpu,
   Download,
   FileText,
+  Mail,
+  Phone,
   Send,
-  Sparkles,
+  Square,
   User,
 } from "lucide-react";
 import { CHAT_STARTER_PROMPTS } from "@/lib/lokeshProfile";
-import { generateGroundedReply } from "@/lib/chat-fallback";
+import { formatByteProgressReadout } from "@/lib/gemma-pipeline";
 import {
-  sanitizeChatHistoryForSlm,
-  validateOrRepairSlmReply,
+  DOWNLOAD_ROTATING_MESSAGES,
+  ROTATING_MESSAGE_INTERVAL_MS,
+  getNextRotatingMessageIndex,
 } from "@/lib/lokibot-engine";
-import { triggerHaptic } from "@/lib/haptics";
 import { SITE } from "@/lib/site";
 
-type ChatMessage = {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  engine?: "grounded" | "slm";
-  includeResumeCard?: boolean;
-  includeChaiLink?: boolean;
-};
-
-type SlmState = "idle" | "loading" | "ready" | "error";
-
-const INITIAL_MESSAGES: ChatMessage[] = [
-  {
-    id: "welcome",
-    role: "assistant",
-    engine: "grounded",
-    content:
-      "Namaste! I'm LokiBot — Lokesh Naidu's 100% client-side AI sidekick (zero API keys, zero server costs, and strictly allergic to hallucinations). Ask me about his Python & AWS Kinesis/SQS stack, his 5-year career, his hobbies, or hit \"Drop the resume!\"",
-  },
-];
-
-const LOADING_QUIPS = [
-  "Steeping fresh Masala Chai while downloading SmolLM2-360M weights...",
-  "Warming up WebGPU / WASM tensors right inside your browser...",
-  "Double-checking zero hallucinations against Lokesh's profile JSON...",
-  "Almost ready — faster than waiting for a Mumbai local train!",
-];
-
 export function LokiChatbot() {
-  const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_MESSAGES);
+  const {
+    status,
+    stage,
+    stageLabel,
+    progress,
+    loadedBytes,
+    totalBytes,
+    badgeLabel,
+    notice,
+    chatMessages,
+    isTyping,
+    lastReplyAt,
+    startDownload,
+    stopDownload,
+    sendMessage,
+  } = useLokiBot();
+
   const [input, setInput] = useState("");
-  const [isTyping, setIsTyping] = useState(false);
-  const [slmState, setSlmState] = useState<SlmState>("idle");
-  const [slmProgress, setSlmProgress] = useState(0);
-  const [slmDevice, setSlmDevice] = useState<"webgpu" | "wasm" | null>(null);
-  const [slmNotice, setSlmNotice] = useState("");
-
-  const workerRef = useRef<Worker | null>(null);
-  const pendingFallbackRef = useRef<
-    Map<string, { prompt: string; previousReplies: string[] }>
-  >(new Map());
+  const [inputFocused, setInputFocused] = useState(false);
+  const [guidanceIndex, setGuidanceIndex] = useState(0);
+  const [showReadyWave, setShowReadyWave] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
+  const prevStatusRef = useRef(status);
 
-  // Auto-scroll chat feed cleanly inside its own container
+  const isDownloading = status === "downloading";
+  const roundedProgress = Math.round(Math.min(100, Math.max(0, progress)));
+  const mbReadout = formatByteProgressReadout(loadedBytes, totalBytes);
+  const isStreamingReply = chatMessages.some((m) => m.isStreaming);
+
+  const mascotMode: LokiBotMascotMode = isDownloading
+    ? "downloading"
+    : isTyping || isStreamingReply
+      ? "thinking"
+      : status === "ready"
+        ? "ready"
+        : "idle";
+
+  useEffect(() => {
+    const prev = prevStatusRef.current;
+    prevStatusRef.current = status;
+    if (status === "ready" && prev === "downloading") {
+      setShowReadyWave(true);
+      const t = window.setTimeout(() => setShowReadyWave(false), 3200);
+      return () => window.clearTimeout(t);
+    }
+    if (status === "idle" || status === "error") {
+      setShowReadyWave(false);
+    }
+  }, [status]);
+
   useEffect(() => {
     const el = listRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
-  }, [messages, isTyping]);
+  }, [chatMessages, isTyping]);
 
-  // Clean up Web Worker on unmount
   useEffect(() => {
-    return () => {
-      workerRef.current?.terminate();
-      workerRef.current = null;
-    };
-  }, []);
-
-  const initLocalSlm = () => {
-    if (slmState === "loading" || slmState === "ready") return;
-    triggerHaptic("micro");
-    setSlmState("loading");
-    setSlmProgress(6);
-    setSlmNotice(LOADING_QUIPS[0]);
-
-    try {
-      const worker = new Worker(new URL("../../lib/slm-worker.ts", import.meta.url), {
-        type: "module",
-      });
-      workerRef.current = worker;
-
-      worker.onmessage = (event: MessageEvent) => {
-        const msg = event.data;
-        if (msg.type === "status") {
-          setSlmProgress(msg.percent ?? 8);
-          setSlmDevice(msg.device ?? null);
-          setSlmNotice(msg.message ?? LOADING_QUIPS[1]);
-        } else if (msg.type === "progress") {
-          const pct = Number(msg.percent ?? 10);
-          setSlmProgress(pct);
-          setSlmDevice(msg.device ?? null);
-          const quipIdx = Math.min(LOADING_QUIPS.length - 1, Math.floor(pct / 26));
-          setSlmNotice(LOADING_QUIPS[quipIdx]);
-        } else if (msg.type === "ready") {
-          setSlmState("ready");
-          setSlmProgress(100);
-          setSlmDevice(msg.device ?? "wasm");
-          setSlmNotice(`SmolLM2-360M active locally (${String(msg.device ?? "wasm").toUpperCase()})`);
-        } else if (msg.type === "load-error") {
-          setSlmState("error");
-          setSlmNotice("Local SLM download unavailable here — staying on instant grounded mode!");
-        } else if (msg.type === "result") {
-          const pending = pendingFallbackRef.current.get(msg.id);
-          pendingFallbackRef.current.delete(msg.id);
-          const rawPrompt = pending?.prompt ?? "";
-          const previousReplies = pending?.previousReplies ?? [];
-          const verified = validateOrRepairSlmReply({
-            rawReply: typeof msg.text === "string" ? msg.text : "",
-            userPrompt: rawPrompt,
-            previousAssistantReplies: previousReplies,
-            welcomeText: INITIAL_MESSAGES[0].content,
-          });
-          setIsTyping(false);
-          triggerHaptic("micro");
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: msg.id,
-              role: "assistant",
-              content: verified.text,
-              engine: msg.engine === "grounded" ? "grounded" : verified.engine,
-              includeResumeCard: verified.includeResumeCard,
-              includeChaiLink: verified.includeChaiLink,
-            },
-          ]);
-        } else if (msg.type === "generate-error") {
-          const pending = pendingFallbackRef.current.get(msg.id);
-          pendingFallbackRef.current.delete(msg.id);
-          const rawPrompt = pending?.prompt ?? "";
-          const previousReplies = pending?.previousReplies ?? [];
-          const fallback = generateGroundedReply(rawPrompt, { previousReplies });
-          setIsTyping(false);
-          triggerHaptic("micro");
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: msg.id,
-              role: "assistant",
-              content: fallback.text,
-              engine: "grounded",
-              includeResumeCard: fallback.includeResumeCard,
-              includeChaiLink: fallback.includeChaiLink,
-            },
-          ]);
-        }
-      };
-
-      worker.onerror = () => {
-        setSlmState("error");
-        setSlmNotice("Web Worker unavailable on this browser — instant grounded mode is active!");
-      };
-
-      worker.postMessage({ type: "load" });
-    } catch {
-      setSlmState("error");
-      setSlmNotice("Browser blocked local weights — instant grounded mode is active!");
-    }
-  };
-
-  const sendMessage = (textToSend: string) => {
-    const trimmed = textToSend.trim();
-    if (!trimmed || isTyping) return;
-
-    triggerHaptic("nav");
-    const userMsg: ChatMessage = {
-      id: `u-${Date.now()}`,
-      role: "user",
-      content: trimmed,
-    };
-    const nextHistory = [...messages, userMsg];
-    setMessages(nextHistory);
-    setInput("");
-    setIsTyping(true);
-
-    const replyId = `a-${Date.now() + 1}`;
-    const previousReplies = messages
-      .filter((m) => m.role === "assistant" && m.id !== "welcome")
-      .map((m) => m.content);
-
-    // If the open-source browser SLM is loaded and ready, run inference inside the Web Worker!
-    if (slmState === "ready" && workerRef.current) {
-      pendingFallbackRef.current.set(replyId, { prompt: trimmed, previousReplies });
-      const cleanHistory = sanitizeChatHistoryForSlm(
-        nextHistory,
-        INITIAL_MESSAGES[0].content,
-        4,
-      );
-      workerRef.current.postMessage({
-        type: "generate",
-        id: replyId,
-        welcomeText: INITIAL_MESSAGES[0].content,
-        history: cleanHistory,
-      });
+    if (!isDownloading) {
+      setGuidanceIndex(0);
       return;
     }
-
-    // Instant grounded responder while SLM is idle/loading (short natural typing beat)
-    window.setTimeout(() => {
-      const grounded = generateGroundedReply(trimmed, { previousReplies });
-      setIsTyping(false);
-      triggerHaptic("micro");
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: replyId,
-          role: "assistant",
-          content: grounded.text,
-          engine: "grounded",
-          includeResumeCard: grounded.includeResumeCard,
-          includeChaiLink: grounded.includeChaiLink,
-        },
-      ]);
-    }, 360);
-  };
+    const timer = window.setInterval(() => {
+      setGuidanceIndex((prev) =>
+        getNextRotatingMessageIndex(prev, DOWNLOAD_ROTATING_MESSAGES.length),
+      );
+    }, ROTATING_MESSAGE_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [isDownloading]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    sendMessage(input);
+    const trimmed = input.trim();
+    if (!trimmed || isTyping) return;
+    setInput("");
+    sendMessage(trimmed);
   };
 
   return (
     <div className="overflow-hidden rounded-3xl border border-line bg-surface shadow-[0_28px_64px_-28px_rgba(15,23,42,0.22)]">
-      {/* Chat App Header */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-line bg-gradient-to-r from-accent/12 via-surface to-accent-2/12 px-5 py-4 sm:px-6">
         <div className="flex items-center gap-3.5">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-accent text-accent-ink shadow-md shadow-accent/25">
-            <Bot className="h-5 w-5" />
-          </div>
+          <LokiBotMascot
+            mode={mascotMode}
+            progress={roundedProgress}
+            inputFocused={inputFocused}
+            lastReplyAt={lastReplyAt}
+            size="lg"
+          />
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-display text-lg font-bold tracking-tight text-ink">LokiBot</h2>
-              <span className="rounded-md bg-accent/15 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-accent-text">
-                {slmState === "ready"
-                  ? `SmolLM2-360M · ${slmDevice?.toUpperCase() ?? "LOCAL"}`
-                  : "100% Client-Side AI"}
-              </span>
+              {status === "ready" ? (
+                <span
+                  data-testid="gemma-ready-badge"
+                  className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-accent-text"
+                >
+                  <svg aria-hidden="true" viewBox="0 0 16 16" className="h-3.5 w-3.5 shrink-0" fill="none">
+                    <path d="M3.25 8.5L6.5 11.75L12.75 4.5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                  <span>Gemma Ready · {badgeLabel}</span>
+                </span>
+              ) : (
+                <span
+                  data-testid="gemma-tier-label"
+                  className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-accent-text"
+                >
+                  {isDownloading ? badgeLabel : "Gemma 3 · Local AI"}
+                </span>
+              )}
             </div>
             <p className="text-xs text-muted">
-              Grounded strictly in Lokesh Naidu&apos;s profile · Zero API keys
+              Grounded in Lokeshwaran Naidu&apos;s bio, resume &amp; portfolio · Zero API keys
             </p>
           </div>
         </div>
 
-        {/* Header Actions: Load Local SLM + Prominent Download Resume PDF */}
         <div className="flex flex-wrap items-center gap-2.5">
-          {slmState !== "ready" && (
+          {status !== "ready" && (
             <button
               type="button"
-              onClick={initLocalSlm}
-              disabled={slmState === "loading"}
-              className="tactile-press inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-bg px-3.5 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-ink transition-colors hover:border-accent hover:text-accent-text disabled:opacity-60"
+              onClick={startDownload}
+              disabled={isDownloading}
+              data-testid="load-gemma-btn"
+              className="tactile-press inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-bg px-3.5 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-ink transition-colors hover:border-accent hover:text-accent-text disabled:opacity-65"
             >
               <Cpu className="h-3.5 w-3.5 text-accent-text" />
-              <span>{slmState === "loading" ? `Loading ${slmProgress}%` : "Load Browser SLM"}</span>
+              <span className="tabular-nums">
+                {isDownloading
+                  ? `${stageLabel} ${roundedProgress}%`
+                  : status === "error"
+                    ? "Retry Gemma Download"
+                    : "Load Gemma 3"}
+              </span>
             </button>
           )}
 
@@ -281,40 +174,135 @@ export function LokiChatbot() {
         </div>
       </div>
 
-      {/* Fun Model Loading Progress Bar when Local SLM is downloading */}
       <AnimatePresence>
-        {(slmState === "loading" || slmNotice) && (
+        {(isDownloading || showReadyWave || notice) && (
           <motion.div
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
-            className="overflow-hidden border-b border-line bg-bg/70 px-5 py-3 sm:px-6"
+            className="overflow-hidden border-b border-line bg-bg/70 px-5 py-3.5 sm:px-6"
           >
-            <div className="flex items-center justify-between gap-3 text-xs">
-              <span className="flex items-center gap-2 font-medium text-ink">
-                <Sparkles className="h-3.5 w-3.5 shrink-0 text-accent-text" />
-                <span>{slmNotice}</span>
-              </span>
-              {slmState === "loading" && (
-                <span className="font-mono text-[11px] font-semibold text-accent-text">
-                  {slmProgress}%
-                </span>
-              )}
-            </div>
-            {slmState === "loading" && (
-              <Progress
-                aria-label="Local SmolLM2 model loading progress"
-                value={slmProgress}
-                size="sm"
-                color="primary"
-                className="mt-2"
-              />
+            {isDownloading || showReadyWave ? (
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                <GemmaDownloadVisualizer
+                  progress={showReadyWave ? 100 : roundedProgress}
+                  isReady={showReadyWave}
+                  isDownloading={isDownloading}
+                />
+
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                      <span
+                        data-testid="gemma-stage-label"
+                        className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-accent-text"
+                      >
+                        {showReadyWave ? (
+                          <>
+                            <svg aria-hidden="true" viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
+                              <path d="M3.25 8.5L6.5 11.75L12.75 4.5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                            </svg>
+                            <span>Gemma Ready</span>
+                          </>
+                        ) : (
+                          stageLabel
+                        )}
+                      </span>
+                      {isDownloading && mbReadout && (
+                        <span
+                          data-testid="gemma-mb-readout"
+                          className="font-mono text-[11px] tabular-nums text-muted"
+                        >
+                          {mbReadout}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2.5">
+                      <span
+                        data-testid="loki-download-percent"
+                        className="font-mono text-xs font-bold tabular-nums text-accent-text"
+                      >
+                        {showReadyWave ? 100 : roundedProgress}%
+                      </span>
+                      {isDownloading && (
+                        <button
+                          type="button"
+                          onClick={stopDownload}
+                          data-testid="stop-gemma-btn"
+                          className="tactile-press inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-surface px-3 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-ink transition-colors hover:border-accent hover:text-accent-text"
+                        >
+                          <Square className="h-2.5 w-2.5 fill-current" />
+                          <span>Stop Download</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div
+                    role="progressbar"
+                    aria-label="Gemma 3 local browser download progress"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={showReadyWave ? 100 : roundedProgress}
+                    className="relative h-2 w-full overflow-hidden rounded-full bg-accent/15"
+                  >
+                    <motion.div
+                      initial={false}
+                      animate={{ scaleX: (showReadyWave ? 100 : roundedProgress) / 100 }}
+                      transition={{ duration: 0.28, ease: "easeOut" }}
+                      style={{ transformOrigin: "left center" }}
+                      className="relative h-full w-full overflow-hidden rounded-full bg-gradient-to-r from-accent via-accent-2 to-accent-3 will-change-transform"
+                    />
+                    {isDownloading && (
+                      <motion.span
+                        aria-hidden="true"
+                        animate={{ x: ["-100%", "220%"] }}
+                        transition={{ duration: 1.75, repeat: Infinity, ease: "easeInOut" }}
+                        className="pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/45 to-transparent will-change-transform"
+                      />
+                    )}
+                  </div>
+
+                  <div className="relative min-h-[1.15rem] overflow-hidden text-[11.5px] text-muted">
+                    <AnimatePresence mode="wait">
+                      <motion.span
+                        key={showReadyWave ? "ready" : stage === "compiling" || stage === "warmup" ? stage : guidanceIndex}
+                        data-testid="loki-rotating-guidance"
+                        initial={{ opacity: 0, y: 5 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -5 }}
+                        transition={{ duration: 0.28, ease: "easeOut" }}
+                        className="block truncate leading-snug will-change-[transform,opacity]"
+                      >
+                        {showReadyWave
+                          ? notice || "Gemma is ready locally in your browser."
+                          : stage === "compiling" || stage === "warmup"
+                            ? notice || stageLabel
+                            : DOWNLOAD_ROTATING_MESSAGES[guidanceIndex]}
+                      </motion.span>
+                    </AnimatePresence>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+                <span data-testid="loki-status-notice">{notice}</span>
+                {status === "error" && (
+                  <button
+                    type="button"
+                    onClick={startDownload}
+                    className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-accent-text underline-offset-4 hover:underline"
+                  >
+                    Retry Gemma Download
+                  </button>
+                )}
+              </div>
             )}
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* Scrollable Chat Viewport */}
       <div
         ref={listRef}
         data-scroll-prevent
@@ -322,7 +310,7 @@ export function LokiChatbot() {
         className="h-[420px] space-y-4 overflow-y-auto bg-bg/40 p-5 sm:h-[460px] sm:p-6"
       >
         <AnimatePresence initial={false}>
-          {messages.map((msg) => {
+          {chatMessages.map((msg) => {
             const isUser = msg.role === "user";
             return (
               <motion.div
@@ -332,15 +320,17 @@ export function LokiChatbot() {
                 transition={{ type: "spring", stiffness: 360, damping: 28 }}
                 className={`flex items-start gap-3 ${isUser ? "flex-row-reverse" : "flex-row"}`}
               >
-                <div
-                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${
-                    isUser
-                      ? "bg-accent-2 text-white"
-                      : "border border-line bg-surface text-accent-text"
-                  }`}
-                >
-                  {isUser ? <User className="h-4 w-4" /> : <Bot className="h-4 w-4" />}
-                </div>
+                {isUser ? (
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-2 text-white">
+                    <User className="h-4 w-4" />
+                  </div>
+                ) : (
+                  <LokiBotMascot
+                    size="sm"
+                    interactive={false}
+                    mode={msg.isStreaming ? "thinking" : status === "ready" ? "ready" : "idle"}
+                  />
+                )}
 
                 <div
                   className={`max-w-[82%] space-y-3 rounded-2xl px-4 py-3 text-sm leading-relaxed sm:max-w-[75%] ${
@@ -349,16 +339,25 @@ export function LokiChatbot() {
                       : "rounded-tl-sm border border-line bg-surface text-ink shadow-sm"
                   }`}
                 >
-                  <p>{msg.content}</p>
+                  <p>
+                    {msg.content}
+                    {msg.isStreaming && (
+                      <span
+                        aria-hidden="true"
+                        className="ml-1 inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-accent align-middle"
+                      />
+                    )}
+                  </p>
 
-                  {/* Inline Resume Download Card */}
                   {msg.includeResumeCard && (
                     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/30 bg-accent/10 p-3">
                       <div className="flex items-center gap-2.5">
                         <FileText className="h-4 w-4 shrink-0 text-accent-text" />
                         <div>
                           <p className="text-xs font-semibold text-ink">Lokesh_Naidu_Resume.pdf</p>
-                          <p className="text-[11px] text-muted">5 Years · Python, AWS Kinesis/SQS, Django</p>
+                          <p className="text-[11px] text-muted">
+                            5 Years · Software Developer at SearchIQ
+                          </p>
                         </div>
                       </div>
                       <ResumeDownloadLink
@@ -371,7 +370,6 @@ export function LokiChatbot() {
                     </div>
                   )}
 
-                  {/* Inline 3D Chai Tapri Shortcut */}
                   {msg.includeChaiLink && (
                     <div>
                       <TransitionLink
@@ -379,8 +377,27 @@ export function LokiChatbot() {
                         className="tactile-press inline-flex items-center gap-1.5 rounded-full bg-accent-2/15 px-3.5 py-1.5 font-mono text-[11px] font-semibold text-ink transition-colors hover:bg-accent-2/25"
                       >
                         <Coffee className="h-3.5 w-3.5 text-accent-text" />
-                        <span>Visit the 3D Chai Tapri →</span>
+                        <span>Treat Lokesh on Buy Me a Chai →</span>
                       </TransitionLink>
+                    </div>
+                  )}
+
+                  {msg.includeContactLinks && (
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <a
+                        href={`mailto:${SITE.email}`}
+                        className="tactile-press inline-flex items-center gap-1.5 rounded-full border border-line bg-bg px-3 py-1.5 font-mono text-[11px] font-semibold text-ink transition-colors hover:border-accent hover:text-accent-text"
+                      >
+                        <Mail className="h-3.5 w-3.5 text-accent-text" />
+                        <span>{SITE.email}</span>
+                      </a>
+                      <a
+                        href={SITE.phoneHref}
+                        className="tactile-press inline-flex items-center gap-1.5 rounded-full border border-line bg-bg px-3 py-1.5 font-mono text-[11px] font-semibold text-ink transition-colors hover:border-accent hover:text-accent-text"
+                      >
+                        <Phone className="h-3.5 w-3.5 text-accent-text" />
+                        <span>{SITE.phone}</span>
+                      </a>
                     </div>
                   )}
                 </div>
@@ -389,27 +406,19 @@ export function LokiChatbot() {
           })}
         </AnimatePresence>
 
-        {/* Animated Typing Indicator */}
         {isTyping && (
           <motion.div
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             className="flex items-center gap-3"
           >
-            <div className="flex h-8 w-8 items-center justify-center rounded-full border border-line bg-surface text-accent-text">
-              <Bot className="h-4 w-4" />
-            </div>
+            <LokiBotMascot size="sm" interactive={false} mode="thinking" />
             <div className="flex items-center gap-1.5 rounded-2xl rounded-tl-sm border border-line bg-surface px-4 py-3">
               {[0, 1, 2].map((dot) => (
                 <motion.span
                   key={dot}
                   animate={{ y: [0, -4, 0] }}
-                  transition={{
-                    duration: 0.65,
-                    repeat: Infinity,
-                    delay: dot * 0.14,
-                    ease: "easeInOut",
-                  }}
+                  transition={{ duration: 0.65, repeat: Infinity, delay: dot * 0.14, ease: "easeInOut" }}
                   className="h-2 w-2 rounded-full bg-accent"
                 />
               ))}
@@ -418,7 +427,6 @@ export function LokiChatbot() {
         )}
       </div>
 
-      {/* Starter Prompt Chips */}
       <div className="border-t border-line bg-surface/90 px-5 pt-3.5 pb-2 sm:px-6">
         <div className="flex flex-wrap gap-2">
           {CHAT_STARTER_PROMPTS.map((prompt) => (
@@ -435,20 +443,21 @@ export function LokiChatbot() {
         </div>
       </div>
 
-      {/* Bottom Message Input Bar */}
       <form
         onSubmit={handleSubmit}
         className="flex items-center gap-3 border-t border-line bg-surface px-5 py-4 sm:px-6"
       >
         <label htmlFor="lokibot-input" className="sr-only">
-          Ask LokiBot about Lokesh Naidu
+          Ask LokiBot about Lokeshwaran Naidu
         </label>
         <input
           id="lokibot-input"
           type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="Ask about Lokesh's AWS Kinesis/SQS stack, hobbies, favorite chai, or type 'Drop the resume!'"
+          onFocus={() => setInputFocused(true)}
+          onBlur={() => setInputFocused(false)}
+          placeholder="Ask about SearchIQ, his Yamaha XSR 155, birthday, NotionCraft, or 'Drop the resume!'"
           className="h-11 flex-1 rounded-full border border-line bg-bg px-4 text-sm text-ink outline-none transition-colors placeholder:text-muted focus:border-accent"
         />
         <button

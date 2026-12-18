@@ -5,6 +5,7 @@ import { Providers } from "@/app/providers";
 import { BarbaContainer, TransitionProvider } from "@/components/transition/transition-provider";
 import { SmoothScroll } from "@/components/ui/smooth-scroll";
 import { MorphingGlassNavbar } from "@/components/nav/morphing-glass-navbar";
+import { LokiBotProvider } from "@/components/chat/lokibot-provider";
 import { Footer } from "@/components/sections/footer";
 import { GeoBgCanvas } from "@/components/bg/geo-bg-canvas";
 import { ThemeOverlayDock } from "@/components/bg/theme-overlay-dock";
@@ -77,17 +78,19 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           {/* Persistent full-viewport interactive geometric canvas — strictly outside Barba container */}
           <GeoBgCanvas />
 
-          <TransitionProvider>
-            <SmoothScroll />
-            <MorphingGlassNavbar />
+          <LokiBotProvider>
+            <TransitionProvider>
+              <SmoothScroll />
+              <MorphingGlassNavbar />
 
-            <BarbaContainer>
-              <main id="main" className="pt-20 sm:pt-24">
-                {children}
-              </main>
-              <Footer />
-            </BarbaContainer>
-          </TransitionProvider>
+              <BarbaContainer>
+                <main id="main" className="pt-20 sm:pt-24">
+                  {children}
+                </main>
+                <Footer />
+              </BarbaContainer>
+            </TransitionProvider>
+          </LokiBotProvider>
 
           {/* Persistent unobtrusive floating Theme & Overlay switcher */}
           <ThemeOverlayDock />

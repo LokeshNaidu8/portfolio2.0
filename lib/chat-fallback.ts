@@ -1,20 +1,24 @@
 import { LOKESH_PROFILE } from "./lokeshProfile";
+import { getBirthdayContext, stripEmojis } from "./lokiKnowledgeBase";
+import { EXPERIENCE, FEATURED_PROJECTS, SITE } from "./site";
 
 export type FallbackResponse = {
   text: string;
   includeResumeCard?: boolean;
   includeChaiLink?: boolean;
+  includeContactLinks?: boolean;
+  isOutOfScopeFallback?: boolean;
 };
 
 export type FallbackOptions = {
   previousReplies?: string[];
+  now?: Date;
 };
 
 /**
- * Strictly grounded instant responder used while the browser SLM warms up,
- * on devices without WebGPU, or as a verified guardrail when tiny browser SLMs
- * repeat/hallucinate. Zero hallucinations: anything outside LOKESH_PROFILE gets
- * a witty, honest deflection.
+ * Strictly grounded deterministic responder backed by Lokesh's centralized personal bio,
+ * resume, portfolio projects, and contact details. Used for instant first replies while
+ * Gemma 3 1B loads, on low-RAM/offline devices, and as a zero-hallucination guardrail.
  */
 export function generateGroundedReply(
   rawInput: string,
@@ -23,56 +27,160 @@ export function generateGroundedReply(
   const q = rawInput.toLowerCase().trim();
   const { identity, professional, personal } = LOKESH_PROFILE;
   const previousReplies = options.previousReplies ?? [];
+  const now = options.now ?? new Date();
+  const bday = getBirthdayContext(now);
 
   if (!q) {
     return {
-      text: "Type a question about Lokesh's stack, career, hobbies, or favorite chai — I'm strictly grounded in his profile and allergic to hallucinations!",
+      text: stripEmojis(
+        `Ask me anything about Lokesh's work at SearchIQ, his Python and AWS Kinesis/SQS stack, his personal story and hobbies, his projects, or say "Drop the resume!"`,
+      ),
     };
   }
 
-  // Greetings (distinct from the initial welcome banner so "Hey there" never feels repeated)
-  if (/^(hi|hello|hey|yo|namaste|sup|hola|good morning|good evening|good afternoon)\b/.test(q) && q.length < 36) {
+  // Greetings (distinct from the initial welcome banner)
+  if (
+    /^(hi|hello|hey|yo|namaste|sup|hola|good morning|good evening|good afternoon)\b/.test(q) &&
+    q.length < 36
+  ) {
+    if (bday.isBirthday) {
+      return {
+        text: stripEmojis(
+          `Hey there and happy birthday vibes! Today (${bday.todayFormatted}) is actually Lokesh's birthday — he turns ${bday.age}. Treat him to a celebratory Masala Chai over on Buy Me a Chai, or ask me about his Software Developer work at SearchIQ and his personal projects.`,
+        ),
+        includeChaiLink: true,
+      };
+    }
+
     return {
-      text: `Hey! Good to have you here. Lokesh is currently working at ${professional.currentRole.company} as a ${professional.currentRole.title} in Mumbai, scaling AWS Kinesis/SQS and Django systems. Ask me about his tech stack, career journey, fun facts, or hit "Drop the resume!"`,
+      text: stripEmojis(
+        `Hey! Good to have you here. Lokeshwaran Naidu (Lokesh) currently works at ${professional.currentRole.company} as a ${professional.currentRole.title} in Mumbai, scaling AWS Kinesis/SQS and Django systems. Ask me about his stack, personal story, projects, or hit "Drop the resume!"`,
+      ),
     };
   }
 
-  // Resume / CV / hiring request (matched before experience unless clearly asking about current role/job history)
+  // Dynamic Birthday & Age check
+  if (/(birthday|bday|born|birth date|how old|\bage\b|july 8|8th july)/.test(q)) {
+    if (bday.isBirthday) {
+      return {
+        text: stripEmojis(
+          `Today (${bday.todayFormatted}) is Lokesh's birthday! Born on ${identity.birthDateFormatted}, he turns ${bday.age} today. Why not surprise the birthday dev with a steaming cup of Masala Chai or Glenburn Darjeeling on the Buy Me a Chai page?`,
+        ),
+        includeChaiLink: true,
+      };
+    }
+    return {
+      text: stripEmojis(
+        `Lokeshwaran Naidu was born on ${identity.birthDateFormatted}, making him ${bday.age} years old. You can celebrate with him any day with a cup of his favorite Mumbai Masala Chai on the Buy Me a Chai page.`,
+      ),
+    };
+  }
+
+  // Family / Wife / Marriage story
+  if (/(wife|divya|moopanar|married|marriage|spouse|love marriage|childhood love|family|2012)/.test(q)) {
+    return {
+      text: stripEmojis(
+        `Lokesh is happily married to his lovely wife ${identity.family.spouse} — ${identity.family.story}`,
+      ),
+    };
+  }
+
+  // Full name / Nickname
+  if (/(full name|lokeshwaran|nickname|avengers|why loki|call him)/.test(q)) {
+    return {
+      text: stripEmojis(
+        `His full name is ${identity.name} — as he likes to say, "${identity.nicknameQuote}"`,
+      ),
+    };
+  }
+
+  // Residence & Native Place
+  if (/(bhandup|trichy|tamil nadu|native|hometown|live|lives|residence|suburban|roots)/.test(q)) {
+    return {
+      text: stripEmojis(
+        `Lokesh currently lives in ${identity.residence}, while his native place is ${identity.nativePlace}.`,
+      ),
+    };
+  }
+
+  // Motorcycle
+  if (/(bike|motorcycle|yamaha|xsr|xsr 155|ride|riding)/.test(q)) {
+    return {
+      text: stripEmojis(
+        `Lokesh rides a ${identity.motorcycle} — taking breaks from backend pipelines to explore Mumbai roads and nearby getaways.`,
+      ),
+    };
+  }
+
+  // Resume / CV / PDF download
   if (
     /(resume|cv|pdf|download|hire|hiring|open to work|available)/.test(q) ||
-    (/\b(job|role)\b/.test(q) && !/(current|now|working|searchiq|jeena|mirats|experience|career|previous|last)/.test(q))
+    (/\b(job|role)\b/.test(q) &&
+      !/(current|now|working|searchiq|jeena|mirats|experience|career|previous|last)/.test(q))
   ) {
     return {
-      text: `Coming right up! ${identity.name} is ${identity.availability.charAt(0).toLowerCase()}${identity.availability.slice(1)} Grab his latest Resume PDF right below, or reach him at ${identity.email} / ${identity.phone}.`,
+      text: stripEmojis(
+        `Coming right up! ${identity.name} is ${identity.availability.charAt(0).toLowerCase()}${identity.availability.slice(1)} You can download his latest Resume PDF right below, or reach him directly at ${SITE.email} / ${SITE.phone}.`,
+      ),
       includeResumeCard: true,
+      includeContactLinks: true,
     };
   }
 
-  // Chai / coffee / tapri
-  if (/(chai|tea|coffee|tapri|darjeeling|ooty|masala|drink)/.test(q)) {
+  // Personal Projects / Work showcase (excluding company-only projects)
+  if (
+    /(project|projects|notioncraft|note craft|flask|pythonanywhere|portfolio v2|portfolio v1|work page|github repo|what has he built|what did he build)/.test(
+      q,
+    )
+  ) {
+    const projectNames = FEATURED_PROJECTS.map((p) => `${p.title} (${p.year})`).join(", ");
     return {
-      text: `Ah, the fuel behind the microservices! Lokesh's favorite is ${personal.favoriteChai} You can even pour him one in 3D over on the Buy me a Chai page!`,
+      text: stripEmojis(
+        `On the Work page, Lokesh showcases his personal builds: ${projectNames}. His flagship offline-first workspace is NotionCraft (React, TypeScript, IndexedDB, Google Drive API, Firebase), alongside this 3D Next.js portfolio, his pre-AI Flask site, and Unity C# prototypes.`,
+      ),
+    };
+  }
+
+  // Chai / Tea / Tapri
+  if (/(chai|tea|coffee|tapri|darjeeling|glenburn|ooty|masala|cutting|drink|treat)/.test(q)) {
+    return {
+      text: stripEmojis(
+        `Ah, the fuel behind the microservices! Lokesh's favorite is ${personal.favoriteChai} You can pour him a virtual cup across four tiers (Rs. 20 Chai, Rs. 29 Masala Chai, Rs. 49 Special Ooty Chai, or Rs. 99 Glenburn Chai from Darjeeling) on Buy me a Chai.`,
+      ),
       includeChaiLink: true,
     };
   }
 
   // Tech stack / skills / programming languages
   if (
-    /(stack|skill|tech|python|django|fastapi|flask|kafka|kinesis|sqs|pinot|react|vue|docker|aws|database|sql|postgres|unity|c#|claude|ai|language)/.test(
+    /(stack|skill|tech|python|django|drf|fastapi|flask|kafka|kinesis|sqs|pinot|react|vue|docker|aws|database|sql|postgres|unity|c#|claude|ai|language)/.test(
       q,
     ) &&
     !/(speak|spoken|hindi|tamil|marathi)/.test(q)
   ) {
     const s = professional.coreSkills;
     return {
-      text: `Lokesh's toolkit is built for serious throughput: ${s.backend.slice(0, 5).join(", ")} on the backend; ${s.dataStreaming.join(", ")} for real-time streaming; ${s.databases.join(", ")} for data; ${s.frontend.slice(0, 4).join(", ")} on the frontend; plus ${s.cloudDevOps.slice(0, 4).join(", ")}, ${s.aiIntegration.slice(0, 2).join(" & ")}, and ${s.gameEngine.join(" / ")} for games!`,
+      text: stripEmojis(
+        `Lokesh's toolkit is built for serious throughput: ${s.backend.slice(0, 5).join(", ")} on the backend; ${s.dataStreaming.join(", ")} for real-time streaming (1M+ daily ad events); ${s.databases.join(", ")} for data; ${s.frontend.slice(0, 4).join(", ")} on the frontend; plus ${s.cloudDevOps.slice(0, 4).join(", ")}, ${s.aiIntegration.slice(0, 2).join(" & ")}, and ${s.gameEngine.join(" / ")} for games.`,
+      ),
     };
   }
 
   // Spoken languages
   if (/(speak|spoken|hindi|tamil|marathi|english|mother tongue|bilingual|multilingual)/.test(q)) {
     return {
-      text: `Lokesh speaks four human languages fluently: ${professional.spokenLanguages.join(", ")} — plus Python, SQL, JavaScript, and C# when talking to servers.`,
+      text: stripEmojis(
+        `Lokesh speaks four human languages fluently: ${professional.spokenLanguages.join(", ")} — plus Python, SQL, JavaScript, and C# when negotiating with servers.`,
+      ),
+    };
+  }
+
+  // Hobbies / outside work / music / photography / sketches / poems (checked before work experience)
+  if (/(hobby|hobbies|free time|music|soundcloud|photo|sketch|poem|art|personal life|outside work|lew)/.test(q)) {
+    return {
+      text: stripEmojis(
+        `Outside work, Lokesh lives in ${identity.residence} (native to ${identity.nativePlace}), is happily married to ${identity.family.spouse} since their childhood love story around 2012, and rides a ${identity.motorcycle}. He also produces electronic music as "Lew Music" on SoundCloud, shoots travel photography, draws pencil sketches, writes poetry, and prototypes games in Unity.`,
+      ),
     };
   }
 
@@ -82,16 +190,20 @@ export function generateGroundedReply(
       q,
     )
   ) {
-    const cur = professional.currentRole;
+    const cur = EXPERIENCE[0];
     return {
-      text: `Lokesh has ${identity.yearsOfExperience} years of coding experience. He's currently a ${cur.title} at ${cur.company} (${cur.period}) scaling AWS Kinesis/SQS & Pinot ad-event pipelines and Django/PostgreSQL APIs. Before that, he built JWT-secured ERP APIs at Jeena & Company (Jul 2022 – Jul 2023) and led a 12-developer team at Mirats Insights (Dec 2021 – Jul 2022).`,
+      text: stripEmojis(
+        `Lokesh has ${identity.yearsOfExperience} years of coding experience. He is currently a ${cur.role} at ${cur.company} (${cur.period}, ${cur.location}) scaling AWS Kinesis/SQS & Apache Pinot pipelines and Django/PostgreSQL APIs. Previously, he built JWT-secured ERP APIs at Jeena & Company (Jul 2022 - Jul 2023) and led a 12-developer team at Mirats Insights (Dec 2021 - Jul 2022).`,
+      ),
     };
   }
 
   // Education & certifications
   if (/(education|degree|college|university|ratnam|mumbai university|cgpi|certif|microsoft|vedant)/.test(q)) {
     return {
-      text: `${professional.education} He also holds 4 certifications, including Microsoft's Programming with Python plus I.T. Vedant specializations in Python/Django/React, DBMS (MySQL & PL/SQL), and Web Design.`,
+      text: stripEmojis(
+        `${professional.education} He also holds 4 certifications, including Microsoft's Programming with Python plus I.T. Vedant specializations in Python/Django/React, DBMS (MySQL & PL/SQL), and Web Design.`,
+      ),
     };
   }
 
@@ -106,35 +218,48 @@ export function generateGroundedReply(
       prev.includes(professional.codingOriginStory),
     );
     return {
-      text: includeOrigin
-        ? `Fun fact: ${fact} Plus, ${professional.codingOriginStory}`
-        : `Another fun fact: ${fact}`,
+      text: stripEmojis(
+        includeOrigin
+          ? `Fun fact: ${fact} Plus, ${professional.codingOriginStory}`
+          : `Another fun fact: ${fact}`,
+      ),
     };
   }
 
-  // Hobbies / music / photography / sketches / poems / personal life
-  if (/(hobby|hobbies|free time|music|soundcloud|photo|sketch|poem|art|personal|outside work|lew)/.test(q)) {
+  // Contact / socials / phone / email / location / connect
+  if (/(contact|email|phone|call|reach|whatsapp|telegram|github|linkedin|where|location|mumbai|connect|instagram|facebook|arratai|social)/.test(q)) {
     return {
-      text: `When he's not taming Django ORMs or AWS Kinesis/SQS queues, Lokesh produces original tracks as "Lew Music" on SoundCloud, shoots travel photography (Mysore, Ooty, Lonavala, Mumbai), draws pencil sketches, writes poetry, and prototypes games in Unity!`,
-    };
-  }
-
-  // Contact / socials / phone / email / location
-  if (/(contact|email|phone|call|reach|whatsapp|telegram|github|linkedin|where|location|mumbai|connect)/.test(q)) {
-    return {
-      text: `Lokesh is based in ${identity.location}. Email him at ${identity.email}, ping him on ${identity.phone} (WhatsApp works too!), or hit the Connect Me page for all 8 of his social profiles.`,
+      text: stripEmojis(
+        `Lokesh lives in ${identity.residence} and works in Andheri, Mumbai. You can email him at ${SITE.email}, call or WhatsApp him on ${SITE.phone}, or visit Connect Me for all 8 social platforms (LinkedIn, GitHub, Instagram, Facebook, X, Telegram, WhatsApp, and Arratai).`,
+      ),
+      includeContactLinks: true,
     };
   }
 
   // Who is Lokesh / summary / intro
   if (/(who is|about lokesh|about him|introduce|summary|tell me about|bio|loki)/.test(q)) {
+    if (bday.isBirthday) {
+      return {
+        text: stripEmojis(
+          `Today (${bday.todayFormatted}) is actually Lokeshwaran Naidu's birthday — he turns ${bday.age}! Known as Lokesh or Avengers 'Loki', he is a Software Developer at SearchIQ living in Bhandup, Mumbai Suburban (native to Trichy, Tamil Nadu), married to Divya Moopanar, and rides a Yamaha XSR 155. Celebrate with him on Buy Me a Chai!`,
+        ),
+        includeChaiLink: true,
+      };
+    }
+
     return {
-      text: `${identity.name} is a ${identity.headline} in ${identity.location} with ${identity.yearsOfExperience} years of experience. ${professional.codingOriginStory}`,
+      text: stripEmojis(
+        `${identity.name} ("${identity.nicknameQuote}") is a ${bday.age}-year-old Software Developer at SearchIQ with ${identity.yearsOfExperience} years of experience. He lives in ${identity.residence} (native to ${identity.nativePlace}), is happily married to ${identity.family.spouse}, and rides a ${identity.motorcycle}.`,
+      ),
     };
   }
 
-  // Strict anti-hallucination witty deflection
+  // Strict anti-hallucination fallback with direct Email & Phone contact options
   return {
-    text: `Whoa — that's outside Lokesh's verified JSON knowledge base, and I swore a sacred oath against hallucinating! Ask me about his Python & AWS Kinesis/SQS tech stack, his roles at SearchIQ / Jeena & Co. / Mirats Insights, his hobbies, his favorite chai, or say "Drop the resume!"`,
+    text: stripEmojis(
+      `I do not have that specific detail in Lokesh's portfolio or resume knowledge base right now, and I never guess. You can email Lokesh directly at ${SITE.email} or call him on ${SITE.phone} — or ask me about his SearchIQ work, projects, personal bio, or favorite chai.`,
+    ),
+    includeContactLinks: true,
+    isOutOfScopeFallback: true,
   };
 }

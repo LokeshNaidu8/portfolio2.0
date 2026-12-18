@@ -11,6 +11,7 @@ import { TransitionLink } from "@/components/transition/transition-link";
 import { useTransitionRouter } from "@/components/transition/transition-provider";
 import { IdleRoamPortal } from "@/components/nav/idle-roam-portal";
 import { PlayfulBrandWordmark } from "@/components/nav/playful-brand-wordmark";
+import { useLokiBot } from "@/components/chat/lokibot-provider";
 import { evaluateNavbarScroll, type NavbarScrollState } from "@/lib/navbar-scroll";
 import {
   NAVBAR_ROUTES,
@@ -27,6 +28,21 @@ import {
 } from "@/lib/wave-haptics";
 import { PAGE_TRANSITION_START_EVENT } from "@/lib/transition-state";
 import { useIdleAttention } from "@/lib/use-idle-attention";
+import {
+  ABOUT_PROMPT_DURATION_S,
+  HOME_PROMPT_DURATION_S,
+  HOME_PROMPT_SWAP_S,
+  READY_TICK_ABOUT_MS,
+  READY_TICK_OTHER_MS,
+  DOWNLOADING_MODEL_LABEL,
+  getBrandPillAriaLabel,
+  getBrandPillDownloadLabel,
+  isAboutRoute,
+  resolveBrandPillClick,
+  resolveBrandPillLabelMode,
+  shouldEnableHomePrompt,
+} from "@/lib/brand-pill-home-prompt";
+import { SITE } from "@/lib/site";
 
 const RING_RADIUS = 23;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
@@ -50,9 +66,29 @@ export function MorphingGlassNavbar() {
   const isTransitioningRef = useRef(isTransitioning);
   isTransitioningRef.current = isTransitioning;
   const { triggerOverlayWave, mode, toggleMode, mounted, hapticsEnabled } = usePalette();
+  const { status: lokiStatus, progress: lokiProgress } = useLokiBot();
+  const isDownloading = lokiStatus === "downloading";
+  const isDownloadingRef = useRef(isDownloading);
+  isDownloadingRef.current = isDownloading;
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
   const ringGradId = useId();
 
   const [isOpen, setIsOpen] = useState(false);
+  const [isHomeArmed, setIsHomeArmed] = useState(false);
+  const isHomeArmedRef = useRef(false);
+  const [isAboutArmed, setIsAboutArmed] = useState(false);
+  const isAboutArmedRef = useRef(false);
+  const [isReadyTickVisible, setIsReadyTickVisible] = useState(false);
+  const [pillSize, setPillSize] = useState<{ width: number; height: number }>({
+    width: 0,
+    height: 0,
+  });
+  const [borderVisible, setBorderVisible] = useState(false);
+  const [borderProgress, setBorderProgress] = useState(0);
+  const [borderCompletedGlow, setBorderCompletedGlow] = useState(false);
+  const prevLokiStatusRef = useRef(lokiStatus);
+  const readyTickTimerRef = useRef<number | null>(null);
   const [isDesktop, setIsDesktop] = useState(true);
   const [hoveredHref, setHoveredHref] = useState<string | null>(null);
   const [sliderBox, setSliderBox] = useState<{ left: number; width: number; ready: boolean }>({
@@ -70,12 +106,28 @@ export function MorphingGlassNavbar() {
   const dialBtnRef = useRef<HTMLButtonElement>(null);
   const brandRef = useRef<HTMLAnchorElement>(null);
   const brandHaloRef = useRef<HTMLSpanElement>(null);
+  const brandLayerRef = useRef<HTMLSpanElement>(null);
+  const homeLayerRef = useRef<HTMLSpanElement>(null);
+  const aboutLayerRef = useRef<HTMLSpanElement>(null);
+  const downloadingLayerRef = useRef<HTMLSpanElement>(null);
+  const readyTickLayerRef = useRef<HTMLSpanElement>(null);
+  const progressFillRef = useRef<HTMLSpanElement>(null);
+  const progressRailRef = useRef<HTMLSpanElement>(null);
+  const progressBarRef = useRef<HTMLSpanElement>(null);
+  const homePromptTlRef = useRef<gsap.core.Timeline | null>(null);
   const brandOriginCacheRef = useRef<{ x: number; y: number } | null>(null);
   const dialCenterCacheRef = useRef<{ cx: number; cy: number } | null>(null);
   const deckOriginCacheRef = useRef<{ left: number; top: number } | null>(null);
   const brandPulseRef = useRef<gsap.core.Timeline | null>(null);
   const ringProgressRef = useRef<SVGCircleElement>(null);
   const itemRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  const labelMode = resolveBrandPillLabelMode({
+    isHomeArmed,
+    isAboutArmed,
+    isReadyTickVisible,
+    isDownloading,
+  });
 
   const {
     activeMove: idleMove,
@@ -87,7 +139,7 @@ export function MorphingGlassNavbar() {
     onBrandActivated,
     interrupt,
   } = useIdleAttention({
-    enabled: !isOpen,
+    enabled: !isOpen && !isHomeArmed && !isAboutArmed && !isReadyTickVisible && !isDownloading,
     transitioning: isTransitioning,
     targetRef: brandRef,
     onTriggerWave: triggerOverlayWave,
@@ -146,6 +198,175 @@ export function MorphingGlassNavbar() {
     return () => window.removeEventListener("resize", refreshNavbarRects);
   }, [isOpen, isDesktop]);
 
+  // Measure pill dimensions via ResizeObserver so the SVG perimeter border matches its exact radius
+  useEffect(() => {
+    const el = brandRef.current;
+    if (!el) return;
+    const syncSize = () => {
+      const rect = el.getBoundingClientRect();
+      const width = Math.round(rect.width * 10) / 10;
+      const height = Math.round(rect.height * 10) / 10;
+      setPillSize((prev) =>
+        prev.width === width && prev.height === height ? prev : { width, height },
+      );
+    };
+    syncSize();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", syncSize, { passive: true });
+      return () => window.removeEventListener("resize", syncSize);
+    }
+    const ro = new ResizeObserver(syncSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const clearReadyTickTimer = useCallback(() => {
+    if (readyTickTimerRef.current !== null) {
+      window.clearTimeout(readyTickTimerRef.current);
+      readyTickTimerRef.current = null;
+    }
+  }, []);
+
+  // Anchor the pill in the navbar whenever downloading, showing tick confirmation, or armed for About Me
+  useEffect(() => {
+    if (isDownloading || isReadyTickVisible || isAboutArmed) {
+      interrupt();
+    }
+  }, [interrupt, isAboutArmed, isDownloading, isReadyTickVisible]);
+
+  // Run the same timed GPU countdown progress bar for "Go to About Me"
+  const startCountdownBar = useCallback((durationS: number, onExpire: () => void) => {
+    const progressFill = progressFillRef.current;
+    const progressRail = progressRailRef.current;
+    const progressBar = progressBarRef.current;
+    const nodes = [progressFill, progressRail, progressBar].filter(
+      (n): n is HTMLSpanElement => n !== null,
+    );
+    homePromptTlRef.current?.kill();
+    homePromptTlRef.current = null;
+    if (nodes.length > 0) gsap.killTweensOf(nodes);
+
+    const reducedMotion = isReducedMotionPreferred();
+    const fadeDuration = reducedMotion ? 0.001 : 0.22;
+
+    const tl = gsap.timeline({
+      onComplete: () => {
+        homePromptTlRef.current = null;
+        if (progressFill) gsap.set(progressFill, { scaleX: 0, opacity: 0 });
+        if (progressBar) gsap.set(progressBar, { scaleX: 0, opacity: 0 });
+        if (progressRail) gsap.set(progressRail, { opacity: 0 });
+      },
+    });
+
+    if (progressRail) {
+      tl.fromTo(
+        progressRail,
+        { opacity: 0 },
+        { opacity: 1, duration: reducedMotion ? 0.001 : 0.16, ease: "power2.out" },
+        0,
+      );
+    }
+    if (progressFill) {
+      tl.fromTo(
+        progressFill,
+        { scaleX: 0, opacity: 0.9 },
+        { scaleX: 1, opacity: 1, duration: durationS, ease: "none" },
+        0,
+      );
+    }
+    if (progressBar) {
+      tl.fromTo(
+        progressBar,
+        { scaleX: 0, opacity: 1 },
+        { scaleX: 1, opacity: 1, duration: durationS, ease: "none" },
+        0,
+      );
+    }
+
+    tl.call(onExpire, undefined, durationS);
+
+    if (progressFill) {
+      tl.to(progressFill, { opacity: 0, duration: fadeDuration, ease: "power2.out" }, durationS);
+    }
+    if (progressBar) {
+      tl.to(progressBar, { opacity: 0, duration: fadeDuration, ease: "power2.out" }, durationS);
+    }
+    if (progressRail) {
+      tl.to(progressRail, { opacity: 0, duration: fadeDuration, ease: "power2.out" }, durationS);
+    }
+
+    homePromptTlRef.current = tl;
+  }, []);
+
+  const armAboutPrompt = useCallback(() => {
+    isHomeArmedRef.current = false;
+    setIsHomeArmed(false);
+    isAboutArmedRef.current = true;
+    setIsAboutArmed(true);
+    startCountdownBar(ABOUT_PROMPT_DURATION_S, () => {
+      isAboutArmedRef.current = false;
+      setIsAboutArmed(false);
+    });
+  }, [startCountdownBar]);
+
+  // Drive SVG perimeter progress stroke, completion SVG tick mark, and cross-page "Go to About Me" prompt
+  useEffect(() => {
+    const prevStatus = prevLokiStatusRef.current;
+    prevLokiStatusRef.current = lokiStatus;
+
+    if (lokiStatus === "downloading") {
+      clearReadyTickTimer();
+      setIsReadyTickVisible(false);
+      setBorderCompletedGlow(false);
+      if (isAboutArmedRef.current) {
+        isAboutArmedRef.current = false;
+        setIsAboutArmed(false);
+      }
+      setBorderVisible(true);
+      setBorderProgress(Math.min(100, Math.max(0, lokiProgress)));
+      return;
+    }
+
+    if (lokiStatus === "ready" && prevStatus === "downloading") {
+      clearReadyTickTimer();
+      setBorderVisible(true);
+      setBorderProgress(100);
+      setBorderCompletedGlow(true);
+      setIsReadyTickVisible(true);
+
+      const onAbout = isAboutRoute(pathnameRef.current);
+      const holdMs = onAbout ? READY_TICK_ABOUT_MS : READY_TICK_OTHER_MS;
+
+      readyTickTimerRef.current = window.setTimeout(() => {
+        readyTickTimerRef.current = null;
+        setIsReadyTickVisible(false);
+        setBorderVisible(false);
+        setBorderCompletedGlow(false);
+        if (!isAboutRoute(pathnameRef.current) && !isHomeArmedRef.current) {
+          armAboutPrompt();
+        }
+      }, holdMs);
+      return;
+    }
+
+    if (lokiStatus === "idle" || lokiStatus === "error") {
+      clearReadyTickTimer();
+      setIsReadyTickVisible(false);
+      setBorderCompletedGlow(false);
+      setBorderVisible(false);
+      setBorderProgress(0);
+      if (isAboutArmedRef.current) {
+        isAboutArmedRef.current = false;
+        setIsAboutArmed(false);
+        homePromptTlRef.current?.kill();
+        homePromptTlRef.current = null;
+        if (progressFillRef.current) gsap.set(progressFillRef.current, { scaleX: 0, opacity: 0 });
+        if (progressRailRef.current) gsap.set(progressRailRef.current, { opacity: 0 });
+        if (progressBarRef.current) gsap.set(progressBarRef.current, { scaleX: 0, opacity: 0 });
+      }
+    }
+  }, [armAboutPrompt, clearReadyTickTimer, lokiProgress, lokiStatus]);
+
   // Track desktop vs mobile breakpoint with a single cached matchMedia listener
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 768px)");
@@ -158,14 +379,87 @@ export function MorphingGlassNavbar() {
     return () => mq.removeEventListener("change", sync);
   }, []);
 
-  // Close menu and clear hover preview on route change; only interrupt outside active page transitions
+  const resetHomePromptImmediate = useCallback(() => {
+    homePromptTlRef.current?.kill();
+    homePromptTlRef.current = null;
+    isHomeArmedRef.current = false;
+    setIsHomeArmed(false);
+    isAboutArmedRef.current = false;
+    setIsAboutArmed(false);
+
+    const nodes = [
+      progressFillRef.current,
+      progressRailRef.current,
+      progressBarRef.current,
+    ].filter((n): n is HTMLSpanElement => n !== null);
+    if (nodes.length > 0) {
+      gsap.killTweensOf(nodes);
+    }
+    if (progressFillRef.current) {
+      gsap.set(progressFillRef.current, { scaleX: 0, opacity: 0 });
+    }
+    if (progressRailRef.current) {
+      gsap.set(progressRailRef.current, { opacity: 0 });
+    }
+    if (progressBarRef.current) {
+      gsap.set(progressBarRef.current, { scaleX: 0, opacity: 0 });
+    }
+  }, []);
+
+  // Single authoritative GPU swap coordinator across all 5 locked-size pill label layers
+  useEffect(() => {
+    const layers: Array<{ key: typeof labelMode; el: HTMLSpanElement | null; exitY: number }> = [
+      { key: "brand", el: brandLayerRef.current, exitY: -14 },
+      { key: "home-prompt", el: homeLayerRef.current, exitY: 14 },
+      { key: "about-prompt", el: aboutLayerRef.current, exitY: 14 },
+      { key: "downloading", el: downloadingLayerRef.current, exitY: -12 },
+      { key: "ready-tick", el: readyTickLayerRef.current, exitY: 10 },
+    ];
+    const reducedMotion = isReducedMotionPreferred();
+    const duration = reducedMotion ? 0.001 : HOME_PROMPT_SWAP_S;
+
+    for (const layer of layers) {
+      if (!layer.el) continue;
+      gsap.killTweensOf(layer.el);
+      if (layer.key === labelMode) {
+        gsap.to(layer.el, { y: 0, opacity: 1, duration, ease: "power2.out" });
+      } else {
+        gsap.to(layer.el, { y: layer.exitY, opacity: 0, duration, ease: "power2.out" });
+      }
+    }
+  }, [labelMode]);
+
+  const armHomePrompt = useCallback(() => {
+    clearReadyTickTimer();
+    setIsReadyTickVisible(false);
+    isAboutArmedRef.current = false;
+    setIsAboutArmed(false);
+    isHomeArmedRef.current = true;
+    setIsHomeArmed(true);
+    startCountdownBar(HOME_PROMPT_DURATION_S, () => {
+      isHomeArmedRef.current = false;
+      setIsHomeArmed(false);
+    });
+  }, [clearReadyTickTimer, startCountdownBar]);
+
+  // Close menu, clear hover preview, and reset armed prompts on route change
   useEffect(() => {
     setIsOpen(false);
     setHoveredHref(null);
+    resetHomePromptImmediate();
     if (!isTransitioningRef.current) {
       interrupt();
     }
-  }, [interrupt, pathname]);
+  }, [interrupt, pathname, resetHomePromptImmediate]);
+
+  // Clean up active timelines and ready-tick timers on unmount
+  useEffect(() => {
+    return () => {
+      clearReadyTickTimer();
+      homePromptTlRef.current?.kill();
+      homePromptTlRef.current = null;
+    };
+  }, [clearReadyTickTimer]);
 
   // Passive scroll listener: updates SVG scroll ring via direct DOM ref + evaluates auto-open/tuck
   useEffect(() => {
@@ -347,6 +641,7 @@ export function MorphingGlassNavbar() {
     const onTransitionStart = () => {
       gsap.killTweensOf(halo);
       clearAllHalos();
+      resetHomePromptImmediate();
       brandPulseRef.current?.kill();
       brandPulseRef.current = null;
       if (brandRef.current) {
@@ -411,7 +706,7 @@ export function MorphingGlassNavbar() {
       clearAllHalos();
       brandPulseRef.current?.kill();
     };
-  }, [roamCloneRef]);
+  }, [resetHomePromptImmediate, roamCloneRef]);
 
   const triggerManualWaveFeedback = useCallback(() => {
     unlockTactileAudio();
@@ -431,11 +726,40 @@ export function MorphingGlassNavbar() {
   const handleBrandClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
     e.preventDefault();
-    if (isTransitioningRef.current) return;
+
+    const action = resolveBrandPillClick({
+      pathname,
+      isArmed: isHomeArmedRef.current,
+      isAboutArmed: isAboutArmedRef.current,
+      isTransitioning: isTransitioningRef.current,
+    });
+    if (action === "ignore") return;
+
+    if (action === "navigate-about") {
+      triggerHaptic("nav");
+      setIsOpen(false);
+      clearReadyTickTimer();
+      setIsReadyTickVisible(false);
+      resetHomePromptImmediate();
+      navigate("/about");
+      return;
+    }
+
+    if (action === "navigate-home") {
+      triggerHaptic("nav");
+      setIsOpen(false);
+      resetHomePromptImmediate();
+      navigate("/");
+      return;
+    }
 
     triggerManualWaveFeedback();
     setIsOpen(false);
     onBrandActivated();
+    if (action === "wave-and-arm") {
+      armHomePrompt();
+    }
+
     const target = brandRef.current ?? e.currentTarget;
     let origin = brandOriginCacheRef.current;
     if (!origin) {
@@ -488,13 +812,28 @@ export function MorphingGlassNavbar() {
   return (
     <header className="pointer-events-none fixed inset-x-0 top-0 z-50">
       <div className="shell flex items-start justify-between pt-3.5 sm:pt-5">
-        {/* Left Anchor: Clean single-line wordmark (Wave trigger on all pages) + Theme Studio */}
+        {/* Left Anchor: Clean single-line wordmark (Wave + 2-click Home on non-Home pages) + Theme Studio */}
         <div className="pointer-events-auto flex items-center gap-2">
           <a
             ref={brandRef}
             href="/"
+            aria-label={getBrandPillAriaLabel(
+              pathname,
+              isHomeArmed,
+              SITE.name,
+              isDownloading,
+              lokiProgress,
+              isReadyTickVisible,
+              isAboutArmed,
+            )}
             data-cursor="highlight"
             data-testid="brand-wave-trigger"
+            data-home-armed={isHomeArmed ? "true" : "false"}
+            data-about-armed={isAboutArmed ? "true" : "false"}
+            data-ready-tick={isReadyTickVisible ? "true" : "false"}
+            data-label-mode={labelMode}
+            data-download-status={lokiStatus}
+            data-download-progress={Math.round(lokiProgress)}
             data-idle-move={idleMove}
             data-idle-inner={activeInnerPlay}
             data-idle-roaming={isRoaming ? "true" : "false"}
@@ -504,6 +843,70 @@ export function MorphingGlassNavbar() {
               isRoaming ? "pointer-events-none border-dashed opacity-25" : ""
             }`}
           >
+            {/* Theme-matched SVG perimeter download progress border */}
+            {pillSize.width > 0 && pillSize.height > 0 && (
+              <span
+                aria-hidden="true"
+                data-testid="brand-download-border-wrap"
+                style={{
+                  position: "absolute",
+                  inset: "-1px",
+                  pointerEvents: "none",
+                  opacity: borderVisible ? 1 : 0,
+                  filter: borderCompletedGlow
+                    ? "drop-shadow(0 0 6px hsl(var(--ui-accent) / 0.65))"
+                    : undefined,
+                  transition: "opacity 320ms ease-out, filter 280ms ease-out",
+                }}
+              >
+                <svg
+                  aria-hidden="true"
+                  data-testid="brand-download-progress-svg"
+                  width={pillSize.width}
+                  height={pillSize.height}
+                  viewBox={`0 0 ${pillSize.width} ${pillSize.height}`}
+                  style={{
+                    position: "absolute",
+                    inset: 0,
+                    width: "100%",
+                    height: "100%",
+                    pointerEvents: "none",
+                    overflow: "visible",
+                  }}
+                >
+                  <rect
+                    x={1}
+                    y={1}
+                    width={Math.max(0, pillSize.width - 2)}
+                    height={Math.max(0, pillSize.height - 2)}
+                    rx={Math.max(0, (pillSize.height - 2) / 2)}
+                    ry={Math.max(0, (pillSize.height - 2) / 2)}
+                    fill="none"
+                    stroke="hsl(var(--ui-line) / 0.45)"
+                    strokeWidth={2}
+                  />
+                  <rect
+                    data-testid="brand-download-progress-stroke"
+                    x={1}
+                    y={1}
+                    width={Math.max(0, pillSize.width - 2)}
+                    height={Math.max(0, pillSize.height - 2)}
+                    rx={Math.max(0, (pillSize.height - 2) / 2)}
+                    ry={Math.max(0, (pillSize.height - 2) / 2)}
+                    fill="none"
+                    stroke="hsl(var(--ui-accent))"
+                    strokeWidth={2}
+                    pathLength={100}
+                    strokeDasharray={100}
+                    strokeDashoffset={Math.max(0, Math.min(100, 100 - borderProgress))}
+                    strokeLinecap="round"
+                    style={{
+                      transition: "stroke-dashoffset 220ms linear",
+                    }}
+                  />
+                </svg>
+              </span>
+            )}
             <span
               ref={brandHaloRef}
               aria-hidden="true"
@@ -525,7 +928,57 @@ export function MorphingGlassNavbar() {
                 className="idle-pill-ripple pointer-events-none absolute inset-0 rounded-full border-2"
               />
             )}
-            <PlayfulBrandWordmark dimmed={isRoaming} />
+            {/* Theme-matched timed Home-prompt progress sweep, clipped strictly inside pill borders */}
+            <span
+              aria-hidden="true"
+              data-testid="brand-home-progress-layer"
+              className="pointer-events-none absolute inset-0 overflow-hidden rounded-full"
+            >
+              <span
+                ref={progressFillRef}
+                data-testid="brand-home-progress-fill"
+                style={{
+                  transformOrigin: "left center",
+                  transform: "scaleX(0)",
+                  opacity: 0,
+                  background:
+                    "linear-gradient(90deg, hsl(var(--ui-accent) / 0.10), hsl(var(--ui-accent) / 0.22) 60%, hsl(var(--ui-accent-2) / 0.26))",
+                }}
+                className="pointer-events-none absolute inset-0 will-change-[transform,opacity]"
+              />
+              <span
+                ref={progressRailRef}
+                style={{
+                  opacity: 0,
+                  backgroundColor: "hsl(var(--ui-accent) / 0.18)",
+                }}
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-[2.5px] will-change-[opacity]"
+              />
+              <span
+                ref={progressBarRef}
+                data-testid="brand-home-progress-bar"
+                style={{
+                  transformOrigin: "left center",
+                  transform: "scaleX(0)",
+                  opacity: 0,
+                  background:
+                    "linear-gradient(90deg, hsl(var(--ui-accent)), hsl(var(--ui-accent-2)) 65%, hsl(var(--ui-accent-3)))",
+                }}
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-[2.5px] will-change-[transform,opacity]"
+              />
+            </span>
+            <PlayfulBrandWordmark
+              dimmed={isRoaming}
+              brandLayerRef={brandLayerRef}
+              homePromptLayerRef={homeLayerRef}
+              aboutPromptLayerRef={aboutLayerRef}
+              downloadingLayerRef={downloadingLayerRef}
+              readyTickLayerRef={readyTickLayerRef}
+              downloadingLabel={getBrandPillDownloadLabel(pathname, lokiProgress)}
+              readyTickLabel={DOWNLOADING_MODEL_LABEL}
+              labelMode={labelMode}
+              isHomeArmed={isHomeArmed}
+            />
           </a>
           <ThemeStudio />
           <Tooltip
@@ -879,6 +1332,9 @@ export function MorphingGlassNavbar() {
           triggerManualWaveFeedback();
           onBrandActivated();
           triggerOverlayWave({ ...origin, source: "manual" });
+          if (shouldEnableHomePrompt(pathname) && !isHomeArmedRef.current) {
+            armHomePrompt();
+          }
         }}
       />
     </header>

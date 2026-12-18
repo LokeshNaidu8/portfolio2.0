@@ -1,5 +1,11 @@
-import { LOKESH_PROFILE } from "./lokeshProfile";
 import { generateGroundedReply } from "./chat-fallback";
+import {
+  buildGemmaSystemPrompt,
+  isLokeshBirthday,
+  retrieveRelevantKnowledgeSections,
+  stripEmojis,
+} from "./lokiKnowledgeBase";
+import { SITE } from "./site";
 
 export interface SlmChatMessage {
   role: "user" | "assistant";
@@ -7,9 +13,19 @@ export interface SlmChatMessage {
   id?: string;
 }
 
-/**
- * Normalizes text into lowercase alphanumeric word tokens for overlap comparison.
- */
+export interface FileProgressEntry {
+  loaded: number;
+  total: number;
+}
+
+export interface ProgressCallbackPayload {
+  status?: string;
+  file?: string;
+  loaded?: number;
+  total?: number;
+  progress?: number;
+}
+
 function tokenizeForSimilarity(text: string): string[] {
   return text
     .toLowerCase()
@@ -18,9 +34,6 @@ function tokenizeForSimilarity(text: string): string[] {
     .filter((w) => w.length > 1);
 }
 
-/**
- * Computes word-level Jaccard similarity in [0, 1] between two strings.
- */
 export function computeWordSimilarity(a: string, b: string): number {
   const tokensA = new Set(tokenizeForSimilarity(a));
   const tokensB = new Set(tokenizeForSimilarity(b));
@@ -34,10 +47,108 @@ export function computeWordSimilarity(a: string, b: string): number {
   return union === 0 ? 0 : intersection / union;
 }
 
+export const DOWNLOAD_ROTATING_MESSAGES = [
+  "Downloading the model directly in your browser — you can freely switch pages while it runs.",
+  "Feel free to explore other pages and look around — the download will not stop.",
+  "Visit the Work section to see Lokesh's featured projects while this finishes.",
+  "You can track live download progress along the border of the Lokesh Naidu pill at the top left.",
+  "Check out the Buy Me a Chai page while your browser finishes setting up the model.",
+  "Once downloaded, your browser caches the model locally so it loads much faster next time.",
+  "Keep exploring — everything will be ready for you when you return here.",
+] as const;
+
+export const ROTATING_MESSAGE_INTERVAL_MS = 3800;
+
+export function getNextRotatingMessageIndex(
+  currentIndex: number,
+  total: number = DOWNLOAD_ROTATING_MESSAGES.length,
+): number {
+  if (total <= 0) return 0;
+  return ((Math.floor(currentIndex) % total) + total + 1) % total;
+}
+
+export const DOWNLOAD_PHASE_MAX_PERCENT = 95;
+export const INITIALIZING_PHASE_MIN_PERCENT = 96;
+export const INITIALIZING_PHASE_MAX_PERCENT = 99;
+
 /**
- * Strips the static UI welcome greeting and any leading assistant messages so the
- * small browser SLM always receives a clean alternating user -> assistant -> user dialogue.
+ * Aggregates multi-file Hugging Face download progress monotonically in [0, 95]
+ * from Transformers.js `initiate`, `progress`, and `done` events so completed
+ * files never remain slightly below 100% and 96-99% is reserved for ONNX session compilation.
  */
+export function computeDownloadProgressPercent(
+  fileMap: Map<string, FileProgressEntry>,
+  payload: ProgressCallbackPayload,
+  prevPercent = 0,
+): number {
+  const safePrev = Math.min(
+    DOWNLOAD_PHASE_MAX_PERCENT,
+    Math.max(0, Number.isFinite(prevPercent) ? prevPercent : 0),
+  );
+  const fileKey = typeof payload.file === "string" && payload.file.trim() ? payload.file : "";
+  const existing = fileKey ? fileMap.get(fileKey) : undefined;
+
+  if (payload.status === "initiate") {
+    if (fileKey && !existing) {
+      fileMap.set(fileKey, {
+        loaded: 0,
+        total: typeof payload.total === "number" && payload.total > 0 ? payload.total : 0,
+      });
+    }
+  } else if (payload.status === "done") {
+    if (fileKey) {
+      const resolvedTotal =
+        (typeof payload.total === "number" && payload.total > 0 ? payload.total : 0) ||
+        (existing && existing.total > 0 ? existing.total : 0) ||
+        1;
+      fileMap.set(fileKey, {
+        loaded: resolvedTotal,
+        total: resolvedTotal,
+      });
+    }
+  } else if (fileKey) {
+    if (
+      typeof payload.loaded === "number" &&
+      typeof payload.total === "number" &&
+      payload.total > 0
+    ) {
+      const nextTotal = Math.max(existing?.total ?? 0, payload.total);
+      fileMap.set(fileKey, {
+        loaded: Math.min(nextTotal, Math.max(existing?.loaded ?? 0, payload.loaded)),
+        total: nextTotal,
+      });
+    } else if (typeof payload.progress === "number" && Number.isFinite(payload.progress)) {
+      const normalizedTotal = existing && existing.total > 0 ? existing.total : 100;
+      const approxLoaded = (Math.min(100, Math.max(0, payload.progress)) / 100) * normalizedTotal;
+      fileMap.set(fileKey, {
+        loaded: Math.min(normalizedTotal, Math.max(existing?.loaded ?? 0, approxLoaded)),
+        total: normalizedTotal,
+      });
+    }
+  }
+
+  let totalBytes = 0;
+  let loadedBytes = 0;
+  for (const entry of fileMap.values()) {
+    if (entry.total > 0) {
+      totalBytes += entry.total;
+      loadedBytes += Math.min(entry.total, Math.max(0, entry.loaded));
+    }
+  }
+
+  if (totalBytes <= 0) {
+    if (typeof payload.progress === "number" && Number.isFinite(payload.progress)) {
+      const scaled = Math.round((Math.min(100, Math.max(0, payload.progress)) / 100) * DOWNLOAD_PHASE_MAX_PERCENT);
+      return Math.min(DOWNLOAD_PHASE_MAX_PERCENT, Math.max(safePrev, scaled));
+    }
+    return safePrev;
+  }
+
+  const ratio = Math.min(1, Math.max(0, loadedBytes / totalBytes));
+  const scaled = Math.round(ratio * DOWNLOAD_PHASE_MAX_PERCENT);
+  return Math.min(DOWNLOAD_PHASE_MAX_PERCENT, Math.max(safePrev, scaled));
+}
+
 export function sanitizeChatHistoryForSlm(
   history: SlmChatMessage[],
   welcomeText?: string,
@@ -55,14 +166,12 @@ export function sanitizeChatHistoryForSlm(
     })
     .map((m) => ({ role: m.role, content: m.content.trim() }));
 
-  // Trim any leading assistant messages so chat always begins with a user turn
   let startIdx = 0;
   while (startIdx < filtered.length && filtered[startIdx].role !== "user") {
     startIdx += 1;
   }
   const cleaned = filtered.slice(startIdx);
 
-  // Deduplicate consecutive identical assistant turns if any exist
   const deduped: Array<{ role: "user" | "assistant"; content: string }> = [];
   for (const msg of cleaned) {
     const prev = deduped[deduped.length - 1];
@@ -79,100 +188,34 @@ export function sanitizeChatHistoryForSlm(
   return sliced;
 }
 
-/**
- * Retrieves compact, query-relevant plain-text facts from LOKESH_PROFILE (~80-160 tokens)
- * instead of feeding 6.5KB of raw JSON to a 360M-parameter browser model.
- */
-export function retrieveFocusedProfileFacts(userQuery: string): string {
-  const q = userQuery.toLowerCase();
-  const { identity, professional, personal } = LOKESH_PROFILE;
-  const grounded = generateGroundedReply(userQuery);
+export function retrieveFocusedProfileFacts(userQuery: string, now = new Date()): string {
+  return retrieveRelevantKnowledgeSections(userQuery, now)
+    .map((section) => `[${section.title}]\n${section.content}`)
+    .join("\n\n");
+}
 
-  const lines: string[] = [
-    `Identity: ${identity.name} (${identity.nickname}), ${identity.headline}, based in ${identity.location}. ${identity.yearsOfExperience} years of experience. ${identity.availability}`,
-  ];
-
-  let matchedTopic = false;
-
-  if (/(experience|career|work|company|searchiq|jeena|mirats|job|role|background|journey|project|built)/.test(q)) {
-    matchedTopic = true;
-    const cur = professional.currentRole;
-    lines.push(
-      `Current Role: ${cur.title} at ${cur.company} (${cur.period}, ${cur.location}) — ${cur.highlights[0]} ${cur.highlights[1]}`,
-    );
-    lines.push(
-      `Previous Roles: ${professional.previousRoles
-        .map((r) => `${r.title} at ${r.company} (${r.period}): ${r.highlights}`)
-        .join(" | ")}`,
-    );
-  }
-
-  if (/(stack|skill|tech|python|django|fastapi|flask|kinesis|sqs|pinot|react|vue|docker|aws|sql|postgres|unity|c#|claude|ai)/.test(q)) {
-    matchedTopic = true;
-    const s = professional.coreSkills;
-    lines.push(
-      `Skills: Backend (${s.backend.join(", ")}), Data Streaming (${s.dataStreaming.join(", ")}), Databases (${s.databases.join(", ")}), Frontend (${s.frontend.join(", ")}), Cloud/DevOps (${s.cloudDevOps.join(", ")}), AI (${s.aiIntegration.join(", ")}), Game Dev (${s.gameEngine.join(", ")}).`,
-    );
-  }
-
-  if (/(fun fact|quirk|interesting|personality|origin|pre-ai|hobby|hobbies|music|soundcloud|photo|sketch|poem|art)/.test(q)) {
-    matchedTopic = true;
-    lines.push(`Fun Facts: ${personal.funFacts.join(" ")}`);
-    lines.push(`Hobbies: ${personal.hobbies.join("; ")}.`);
-    lines.push(`Origin Story: ${professional.codingOriginStory}`);
-  }
-
-  if (/(chai|tea|coffee|tapri|darjeeling|ooty|masala|drink)/.test(q)) {
-    matchedTopic = true;
-    lines.push(`Favorite Chai: ${personal.favoriteChai}`);
-  }
-
-  if (/(education|degree|college|university|ratnam|certif|microsoft|vedant)/.test(q)) {
-    matchedTopic = true;
-    lines.push(`Education: ${professional.education} Certifications: ${professional.certifications.join("; ")}.`);
-  }
-
-  if (/(resume|cv|pdf|download|contact|email|phone|reach|github|linkedin|connect)/.test(q)) {
-    matchedTopic = true;
-    lines.push(
-      `Contact & Resume: Email ${identity.email}, Phone ${identity.phone}, GitHub ${identity.github}, LinkedIn ${identity.linkedin}. Resume PDF available via the chat card.`,
-    );
-  }
-
-  if (!matchedTopic) {
-    lines.push(`Direct Verified Answer Reference: ${grounded.text}`);
-  }
-  return lines.join("\n");
+export function buildFocusedSlmSystemPrompt(userQuery: string, now = new Date()): string {
+  return buildGemmaSystemPrompt(userQuery, now);
 }
 
 /**
- * Builds a compact, high-signal system prompt tailored to tiny browser SLMs (SmolLM2-360M).
- */
-export function buildFocusedSlmSystemPrompt(userQuery: string): string {
-  return [
-    `You are LokiBot, Lokesh Naidu's concise, witty AI assistant.`,
-    `RULES: Answer ONLY the user's latest question in 2-3 friendly sentences using ONLY the FACTS below. Never repeat earlier greetings or copy JSON. If the question is outside these facts, politely say it's outside Lokesh's profile and suggest asking about his Python/AWS stack, SearchIQ career, hobbies, or chai.`,
-    `FACTS:`,
-    retrieveFocusedProfileFacts(userQuery),
-  ].join("\n");
-}
-
-/**
- * Removes residual chat-template/special tokens and surrounding quotes from SLM output.
+ * Removes residual Gemma 3 / chat-template special tokens, role prefixes, and any emojis.
  */
 export function cleanSlmOutput(raw: string): string {
-  return raw
+  const cleanedTokens = raw
+    .replace(/<start_of_turn>(?:user|model|system)?\s*/gi, "")
+    .replace(/<end_of_turn>/gi, "")
+    .replace(/<\/?(?:bos|eos|pad)>/gi, "")
     .replace(/<\|im_start\|>(?:system|user|assistant)?/gi, "")
     .replace(/<\|im_end\|>/gi, "")
     .replace(/<\|endoftext\|>/gi, "")
     .trim()
-    .replace(/^(?:assistant|lokibot)\s*:\s*/i, "")
+    .replace(/^(?:assistant|model|lokibot)\s*:\s*/i, "")
     .trim();
+
+  return stripEmojis(cleanedTokens);
 }
 
-/**
- * Detects n-gram repetition loops typical of small quantized SLMs.
- */
 function hasRepetitionLoop(text: string): boolean {
   const words = tokenizeForSimilarity(text);
   if (words.length < 12) return false;
@@ -191,6 +234,7 @@ export interface ValidateSlmReplyInput {
   userPrompt: string;
   previousAssistantReplies: string[];
   welcomeText?: string;
+  now?: Date;
 }
 
 export interface ValidatedBotReply {
@@ -198,21 +242,19 @@ export interface ValidatedBotReply {
   engine: "slm" | "grounded";
   includeResumeCard?: boolean;
   includeChaiLink?: boolean;
+  includeContactLinks?: boolean;
 }
 
-/**
- * Ensures the browser SLM never repeats the welcome greeting, repeats an earlier answer,
- * leaks prompt internals, produces malformed gibberish, or contradicts verified facts.
- * Falls back seamlessly to `generateGroundedReply` whenever quality checks fail.
- */
 export function validateOrRepairSlmReply({
   rawReply,
   userPrompt,
   previousAssistantReplies,
   welcomeText,
+  now = new Date(),
 }: ValidateSlmReplyInput): ValidatedBotReply {
   const grounded = generateGroundedReply(userPrompt, {
     previousReplies: previousAssistantReplies,
+    now,
   });
 
   const cleaned = cleanSlmOutput(rawReply);
@@ -222,29 +264,30 @@ export function validateOrRepairSlmReply({
     engine: "grounded",
     includeResumeCard: grounded.includeResumeCard,
     includeChaiLink: grounded.includeChaiLink,
+    includeContactLinks: grounded.includeContactLinks,
   });
 
   if (cleaned.length < 14) {
     return reject();
   }
 
-  // Reject leaked prompt/template markers or raw JSON dumps
   if (
-    /STRICT GROUNDING RULES|PROFILE JSON|Direct Verified Answer Reference:|FACTS:\s*\nIdentity:/i.test(
+    /CRITICAL RULES:|VERIFIED KNOWLEDGE:|CONTACT FALLBACK RULE:|SPECIAL BIRTHDAY MODE|STRICT GROUNDING RULES|PROFILE JSON/i.test(
       cleaned,
     ) ||
     /\{"identity":\s*\{/.test(cleaned) ||
-    /<\|im_|assistant\n/i.test(cleaned)
+    /<start_of_turn>|<end_of_turn>|<\|im_|(?:^|\n)(?:assistant|model)\n/i.test(cleaned)
   ) {
     return reject();
   }
 
-  // Reject repetitive generation loops or stale "open to work" hallucinations
-  if (hasRepetitionLoop(cleaned) || /\b(open to work|looking for roles|job hunting)\b/i.test(cleaned)) {
+  if (
+    hasRepetitionLoop(cleaned) ||
+    /\b(open to work|open to roles|looking for roles|job hunting)\b/i.test(cleaned)
+  ) {
     return reject();
   }
 
-  // Reject verbatim or near-identical repetition of the welcome message or any prior reply
   const comparisonPool = welcomeText
     ? [welcomeText, ...previousAssistantReplies]
     : previousAssistantReplies;
@@ -260,11 +303,20 @@ export function validateOrRepairSlmReply({
     }
   }
 
-  // If grounded fallback specifically flagged an off-topic query, keep strict grounding
-  if (/outside Lokesh's verified JSON knowledge base/i.test(grounded.text)) {
-    if (!/(outside|knowledge base|profile|cannot|can't|only answer|lokesh)/i.test(cleaned)) {
+  if (grounded.isOutOfScopeFallback) {
+    const mentionsDirectContact =
+      cleaned.includes(SITE.email) || cleaned.includes(SITE.phone) || /9619330780/.test(cleaned);
+    if (!mentionsDirectContact) {
       return reject();
     }
+  }
+
+  if (
+    isLokeshBirthday(now) &&
+    /(birthday|bday|age|how old|born|who is|about lokesh|about him|hello|hi|hey)/i.test(userPrompt) &&
+    !/(birthday|chai)/i.test(cleaned)
+  ) {
+    return reject();
   }
 
   return {
@@ -272,5 +324,6 @@ export function validateOrRepairSlmReply({
     engine: "slm",
     includeResumeCard: grounded.includeResumeCard,
     includeChaiLink: grounded.includeChaiLink,
+    includeContactLinks: grounded.includeContactLinks,
   };
 }
