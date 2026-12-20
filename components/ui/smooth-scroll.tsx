@@ -2,13 +2,14 @@
 
 import { useEffect } from "react";
 import Lenis from "lenis";
+import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { readBrowserPerformanceTier, shouldEnableSmoothWheel } from "@/lib/perf-profile";
 import { registerScrollController } from "@/lib/scroll-bus";
 import { stripLenisHtmlSignatures } from "@/lib/stack-shield";
 import { detectSoftwareGl } from "@/lib/webgl";
 
 /**
- * Adaptive smooth-scroll controller.
+ * Adaptive smooth-scroll controller using standard requestAnimationFrame loop.
  * - Uses generic `.smooth-scroll-active` styling in `globals.css` (zero `lenis.css` import).
  * - Immediately removes `lenis`, `lenis-smooth`, `lenis-stopped`, `lenis-scrolling`, and `data-lenis-*`
  *   attributes from `<html>` via a lightweight MutationObserver so DOM fingerprints never leak.
@@ -27,13 +28,21 @@ export function SmoothScroll() {
     html.classList.add("smooth-scroll-active");
 
     const lenis = new Lenis({
-      duration: 0.78,
+      duration: 1.05,
       smoothWheel: true,
       syncTouch: false,
       prevent: (node) =>
         Boolean(node?.closest?.("[data-scroll-prevent], [data-lenis-prevent]")),
     });
     registerScrollController(lenis);
+    lenis.on("scroll", ScrollTrigger.update);
+
+    let rafId = 0;
+    const raf = (time: number) => {
+      lenis.raf(time);
+      rafId = window.requestAnimationFrame(raf);
+    };
+    rafId = window.requestAnimationFrame(raf);
 
     // Clear any global Lenis constructor exposure and strip DOM signature classes
     try {
@@ -48,42 +57,9 @@ export function SmoothScroll() {
     });
     observer.observe(html, { attributes: true });
 
-    let rafId = 0;
-    let alive = true;
-
-    const tick = (time: number) => {
-      if (!alive || document.hidden) {
-        rafId = 0;
-        return;
-      }
-      lenis.raf(time);
-      rafId = window.requestAnimationFrame(tick);
-    };
-
-    const startLoop = () => {
-      if (!alive || document.hidden || rafId) return;
-      rafId = window.requestAnimationFrame(tick);
-    };
-
-    const onVisibilityChange = () => {
-      if (document.hidden) {
-        if (rafId) {
-          window.cancelAnimationFrame(rafId);
-          rafId = 0;
-        }
-      } else {
-        startLoop();
-      }
-    };
-
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    startLoop();
-
     return () => {
-      alive = false;
+      window.cancelAnimationFrame(rafId);
       observer.disconnect();
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-      if (rafId) window.cancelAnimationFrame(rafId);
       registerScrollController(null);
       lenis.destroy();
       html.classList.remove("smooth-scroll-active");

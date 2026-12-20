@@ -864,6 +864,7 @@ export function DevWorkstationScene() {
     const onWindowScroll = () => {
       lastScrollAt = performance.now();
       cachedCanvasRect = null;
+      wakeRender();
     };
     window.addEventListener("scroll", onWindowScroll, { passive: true });
 

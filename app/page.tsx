@@ -1,8 +1,8 @@
-import { ArrowRight, Bot, Coffee, Layers, Share2 } from "lucide-react";
+import { ArrowRight, Bot, Coffee, Layers } from "lucide-react";
 import { Hero } from "@/components/sections/hero";
 import { Marquee } from "@/components/sections/marquee";
-import { TransitionLink } from "@/components/transition/transition-link";
 import { WorkIndex } from "@/components/sections/work-index";
+import { TransitionLink } from "@/components/transition/transition-link";
 import { CipherText } from "@/components/ui/cipher-text";
 import { KineticHeadline, PageMotion } from "@/components/ui/kinetic-text";
 import { Magnetic } from "@/components/ui/magnetic";
@@ -10,35 +10,38 @@ import { ResumeDownloadLink } from "@/components/ui/resume-download-link";
 import { Reveal } from "@/components/ui/reveal";
 import { SITE } from "@/lib/site";
 
-const PLAYGROUND_CARDS = [
+const PORTAL_CARDS = [
   {
     href: "/work",
     eyebrow: "01 · Engineering",
-    title: "Projects & Architecture",
-    body: "AWS Kinesis/SQS ad pipelines, JWT ERP engines, and the 12-dev internal portals I've shipped.",
+    title: "Explore Work",
+    body: "AWS Kinesis/SQS ad pipelines, JWT ERP engines, and the 12-dev internal portals I have shipped.",
     cta: "See builds",
+    cursorText: "View",
     icon: Layers,
-    gradient: "from-accent/15 to-transparent",
+    gradient: "from-accent/12 to-transparent",
   },
   {
     href: "/about",
-    eyebrow: "02 · 100% Free Browser AI",
-    title: "Ask Tesseract Anything",
-    body: "Chat with an open-source in-browser AI trained on my resume, quirks, and zero hallucinations — plus 1-click PDF resume.",
+    eyebrow: "02 · 100% Client-Side LLM",
+    title: "Meet Tesseract",
+    body: "Chat with a real browser-native AI grounded in my resume with zero backend server — plus 1-click PDF download.",
     cta: "Start chatting",
+    cursorText: "Chat",
     icon: Bot,
-    gradient: "from-accent-2/15 to-transparent",
+    gradient: "from-accent-2/12 to-transparent",
   },
   {
     href: "/chai",
     eyebrow: "03 · Interactive 3D Tapri",
     title: "Buy Me a Chai",
-    body: "Step up to a 3D Mumbai roadside Chai Stall, pick ₹20 Cutting to ₹99 Darjeeling Gold, and watch the Chai Wala pour!",
+    body: "Step up to a 3D Mumbai roadside Chai Stall, pick Cutting to Darjeeling Gold, and watch the Chai Wala pour.",
     cta: "Visit the stall",
+    cursorText: "Brew",
     icon: Coffee,
-    gradient: "from-accent-3/15 to-transparent",
+    gradient: "from-accent-3/12 to-transparent",
   },
-];
+] as const;
 
 export default function HomePage() {
   return (
@@ -46,48 +49,39 @@ export default function HomePage() {
       <Hero />
       <Marquee />
 
-      {/* 3-Card Interactive Playground Spotlight */}
-      <section className="shell py-16 md:py-22">
-        <div className="mb-8 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-          <div className="min-w-0">
-            <span className="eyebrow uppercase tracking-[0.18em]">Explore V2</span>
-            <KineticHeadline
-              as="h2"
-              scrollTriggered
-              words={["Not", "your", "average", "PDF", "in", "HTML", "disguise."]}
-              highlightIndices={[3, 6]}
-              className="mt-1.5"
-            />
+      <section className="shell py-14 md:py-20">
+        <div className="mb-8 flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+          <div>
+            <span className="eyebrow uppercase tracking-[0.18em] text-accent-text">
+              Explore the portfolio
+            </span>
+            <h2 className="mt-1.5 font-display text-title font-bold tracking-tight text-ink">
+              Not your average PDF in HTML disguise.
+            </h2>
           </div>
-          <TransitionLink
-            href="/connect"
-            className="tactile-press kinetic-underline group inline-flex shrink-0 items-center gap-1.5 self-start whitespace-nowrap font-mono text-[11px] font-semibold uppercase tracking-[0.15em] text-accent-text md:self-end"
-          >
-            <Share2 className="h-3.5 w-3.5 shrink-0" />
-            <CipherText text="8-platform Connect Hub" />
-            <ArrowRight className="h-3.5 w-3.5 shrink-0 transition-transform group-hover:translate-x-0.5" />
-          </TransitionLink>
+          <p className="max-w-[40ch] text-sm text-muted">
+            Three interactive wings — dive into architecture, interrogate Tesseract, or brew a cutting Masala Chai.
+          </p>
         </div>
 
         <Reveal stagger className="grid gap-6 md:grid-cols-3">
-          {PLAYGROUND_CARDS.map((card, idx) => {
-            const Icon = card.icon;
-            const cursorLabel = idx === 0 ? "View" : idx === 1 ? "Chat" : "Brew";
+          {PORTAL_CARDS.map((card) => {
+            const CardIcon = card.icon;
             return (
               <TransitionLink
                 key={card.href}
                 href={card.href}
                 data-cursor="highlight"
-                data-cursor-text={cursorLabel}
-                className={`tactile-press interactive-card group flex flex-col justify-between rounded-3xl border border-line bg-gradient-to-br ${card.gradient} bg-surface/85 p-7 transition-all duration-300 hover:-translate-y-1.5 hover:border-accent/60 hover:shadow-[0_22px_44px_-22px_rgba(15,23,42,0.25)]`}
+                data-cursor-text={card.cursorText}
+                className={`interactive-card tactile-press group flex flex-col justify-between rounded-3xl border border-line bg-gradient-to-br ${card.gradient} bg-surface/85 p-7 backdrop-blur-sm transition-all duration-200 hover:-translate-y-1 hover:border-accent/60`}
               >
                 <div>
                   <div className="mb-5 flex items-center justify-between">
                     <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-muted">
                       {card.eyebrow}
                     </span>
-                    <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-accent/12 text-accent-text transition-transform group-hover:scale-110">
-                      <Icon className="h-5 w-5" />
+                    <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-accent/12 text-accent-text transition-transform duration-200 group-hover:scale-110">
+                      <CardIcon className="h-5 w-5" />
                     </span>
                   </div>
                   <h3 className="font-display text-2xl font-bold tracking-tight text-ink">

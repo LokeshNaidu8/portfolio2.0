@@ -407,7 +407,7 @@ export function MorphingGlassNavbar() {
     }
   }, []);
 
-  // Single authoritative GPU swap coordinator across all 5 locked-size pill label layers
+  // Single authoritative GPU swap coordinator across all 5 pill label layers
   useEffect(() => {
     const layers: Array<{ key: typeof labelMode; el: HTMLSpanElement | null; exitY: number }> = [
       { key: "brand", el: brandLayerRef.current, exitY: -14 },
@@ -476,8 +476,7 @@ export function MorphingGlassNavbar() {
         document.documentElement.scrollHeight,
         window.innerHeight,
       );
-      const offset = RING_CIRCUMFERENCE * (1 - progress);
-      circle.style.strokeDashoffset = offset.toFixed(2);
+      circle.style.strokeDashoffset = `${(RING_CIRCUMFERENCE * (1 - progress)).toFixed(2)}`;
     };
 
     updateScrollRing();
@@ -1250,33 +1249,33 @@ export function MorphingGlassNavbar() {
               />
             </svg>
 
-            {/* Morphing Kinetic Aperture Icon */}
-            <span className="relative flex h-5 w-5 items-center justify-center">
+            {/* Kinetic Aperture Icon */}
+            <span aria-hidden="true" className="relative flex h-4 w-5 flex-col justify-between">
               <span
                 style={{
                   transform: isOpen
-                    ? "translate3d(0, 0, 0) rotate(45deg)"
-                    : "translate3d(-2px, -5.5px, 0) rotate(0deg)",
-                  transition: "transform 220ms cubic-bezier(0.22, 1.15, 0.36, 1)",
+                    ? "translate3d(0, 7px, 0) rotate(45deg)"
+                    : "translate3d(0, 0, 0) rotate(0deg)",
+                  transition: "transform 240ms cubic-bezier(0.22, 1.12, 0.36, 1)",
                 }}
-                className="absolute h-[2px] w-[18px] rounded-full bg-ink will-change-transform"
+                className="block h-[2px] w-full rounded-full bg-ink"
               />
               <span
                 style={{
-                  transform: isOpen ? "scaleX(0) rotate(90deg)" : "scaleX(1) rotate(0deg)",
                   opacity: isOpen ? 0 : 1,
-                  transition: "transform 160ms ease, opacity 140ms ease",
+                  transform: isOpen ? "scaleX(0)" : "scaleX(1)",
+                  transition: "transform 180ms ease, opacity 160ms ease",
                 }}
-                className="absolute h-[2px] w-[12px] translate-x-[2px] rounded-full bg-accent will-change-transform"
+                className="ml-auto block h-[2px] w-3.5 rounded-full bg-accent"
               />
               <span
                 style={{
                   transform: isOpen
-                    ? "translate3d(0, 0, 0) rotate(-45deg)"
-                    : "translate3d(1px, 5.5px, 0) rotate(0deg)",
-                  transition: "transform 220ms cubic-bezier(0.22, 1.15, 0.36, 1)",
+                    ? "translate3d(0, -7px, 0) rotate(-45deg)"
+                    : "translate3d(0, 0, 0) rotate(0deg)",
+                  transition: "transform 240ms cubic-bezier(0.22, 1.12, 0.36, 1)",
                 }}
-                className="absolute h-[2px] w-[18px] rounded-full bg-ink will-change-transform"
+                className="block h-[2px] w-full rounded-full bg-ink"
               />
             </span>
           </button>
