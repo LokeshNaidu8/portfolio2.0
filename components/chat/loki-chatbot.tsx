@@ -14,6 +14,7 @@ import {
   FileText,
   Mail,
   Phone,
+  Power,
   Send,
   Square,
   User,
@@ -35,6 +36,9 @@ export function LokiChatbot() {
     progress,
     loadedBytes,
     totalBytes,
+    tier,
+    selectedModelChoice,
+    canToggleDesktopModel,
     badgeLabel,
     notice,
     chatMessages,
@@ -42,6 +46,8 @@ export function LokiChatbot() {
     lastReplyAt,
     startDownload,
     stopDownload,
+    unloadAi,
+    setModelChoice,
     sendMessage,
   } = useLokiBot();
 
@@ -53,6 +59,7 @@ export function LokiChatbot() {
   const prevStatusRef = useRef(status);
 
   const isDownloading = status === "downloading";
+  const isReady = status === "ready";
   const roundedProgress = Math.round(Math.min(100, Math.max(0, progress)));
   const mbReadout = formatByteProgressReadout(loadedBytes, totalBytes);
   const isStreamingReply = chatMessages.some((m) => m.isStreaming);
@@ -61,7 +68,7 @@ export function LokiChatbot() {
     ? "downloading"
     : isTyping || isStreamingReply
       ? "thinking"
-      : status === "ready"
+      : isReady
         ? "ready"
         : "idle";
 
@@ -105,6 +112,12 @@ export function LokiChatbot() {
     sendMessage(trimmed);
   };
 
+  const statusBadgeText = isReady
+    ? badgeLabel
+    : isDownloading
+      ? badgeLabel
+      : "INSTANT GROUNDED";
+
   return (
     <div className="overflow-hidden rounded-3xl border border-line bg-surface shadow-[0_28px_64px_-28px_rgba(15,23,42,0.22)]">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-line bg-gradient-to-r from-accent/12 via-surface to-accent-2/12 px-5 py-4 sm:px-6">
@@ -118,8 +131,8 @@ export function LokiChatbot() {
           />
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="font-display text-lg font-bold tracking-tight text-ink">LokiBot</h2>
-              {status === "ready" ? (
+              <h2 className="font-display text-lg font-bold tracking-tight text-ink">Tesseract</h2>
+              {isReady ? (
                 <span
                   data-testid="gemma-ready-badge"
                   className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-accent-text"
@@ -127,25 +140,69 @@ export function LokiChatbot() {
                   <svg aria-hidden="true" viewBox="0 0 16 16" className="h-3.5 w-3.5 shrink-0" fill="none">
                     <path d="M3.25 8.5L6.5 11.75L12.75 4.5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
-                  <span>Gemma Ready · {badgeLabel}</span>
+                  <span>{statusBadgeText}</span>
                 </span>
               ) : (
                 <span
                   data-testid="gemma-tier-label"
                   className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-accent-text"
                 >
-                  {isDownloading ? badgeLabel : "Gemma 3 · Local AI"}
+                  {statusBadgeText}
                 </span>
               )}
             </div>
             <p className="text-xs text-muted">
-              Grounded in Lokeshwaran Naidu&apos;s bio, resume &amp; portfolio · Zero API keys
+              100% Client-Side Browser LLM · Runs directly on your device with zero backend server or API keys.
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {status !== "ready" && (
+          {canToggleDesktopModel && !isDownloading && !isReady && (
+            <div
+              role="group"
+              aria-label="Choose local AI model"
+              data-testid="desktop-model-toggle"
+              className="inline-flex items-center rounded-full border border-line bg-bg p-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.08em]"
+            >
+              <button
+                type="button"
+                onClick={() => setModelChoice("lfm2.5")}
+                aria-pressed={selectedModelChoice === "lfm2.5"}
+                className={`rounded-full px-2.5 py-1 transition-colors ${
+                  selectedModelChoice === "lfm2.5"
+                    ? "bg-accent text-accent-ink"
+                    : "text-muted hover:text-ink"
+                }`}
+              >
+                LFM2.5-350M
+              </button>
+              <button
+                type="button"
+                onClick={() => setModelChoice("qwen2.5")}
+                aria-pressed={selectedModelChoice === "qwen2.5"}
+                className={`rounded-full px-2.5 py-1 transition-colors ${
+                  selectedModelChoice === "qwen2.5"
+                    ? "bg-accent text-accent-ink"
+                    : "text-muted hover:text-ink"
+                }`}
+              >
+                Qwen2.5-0.5B
+              </button>
+            </div>
+          )}
+
+          {isReady ? (
+            <button
+              type="button"
+              onClick={unloadAi}
+              data-testid="unload-ai-btn"
+              className="tactile-press inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-bg px-3.5 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-ink transition-colors hover:border-accent hover:text-accent-text"
+            >
+              <Power className="h-3.5 w-3.5 text-accent-text" />
+              <span>Unload AI</span>
+            </button>
+          ) : (
             <button
               type="button"
               onClick={startDownload}
@@ -158,8 +215,8 @@ export function LokiChatbot() {
                 {isDownloading
                   ? `${stageLabel} ${roundedProgress}%`
                   : status === "error"
-                    ? "Retry Gemma Download"
-                    : "Load Gemma 3"}
+                    ? "Retry Local AI"
+                    : "Enable Local AI"}
               </span>
             </button>
           )}
@@ -202,7 +259,7 @@ export function LokiChatbot() {
                             <svg aria-hidden="true" viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none">
                               <path d="M3.25 8.5L6.5 11.75L12.75 4.5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
                             </svg>
-                            <span>Gemma Ready</span>
+                            <span>Local AI Ready</span>
                           </>
                         ) : (
                           stageLabel
@@ -241,7 +298,7 @@ export function LokiChatbot() {
 
                   <div
                     role="progressbar"
-                    aria-label="Gemma 3 local browser download progress"
+                    aria-label="Local AI browser download progress"
                     aria-valuemin={0}
                     aria-valuemax={100}
                     aria-valuenow={showReadyWave ? 100 : roundedProgress}
@@ -276,7 +333,7 @@ export function LokiChatbot() {
                         className="block truncate leading-snug will-change-[transform,opacity]"
                       >
                         {showReadyWave
-                          ? notice || "Gemma is ready locally in your browser."
+                          ? notice || "Local AI is ready in your browser."
                           : stage === "compiling" || stage === "warmup"
                             ? notice || stageLabel
                             : DOWNLOAD_ROTATING_MESSAGES[guidanceIndex]}
@@ -287,14 +344,17 @@ export function LokiChatbot() {
               </div>
             ) : (
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-                <span data-testid="loki-status-notice">{notice}</span>
+                <span data-testid="loki-status-notice">
+                  {notice}
+                  {tier === "native" ? " Zero download used." : ""}
+                </span>
                 {status === "error" && (
                   <button
                     type="button"
                     onClick={startDownload}
                     className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-accent-text underline-offset-4 hover:underline"
                   >
-                    Retry Gemma Download
+                    Retry Local AI
                   </button>
                 )}
               </div>
@@ -328,7 +388,7 @@ export function LokiChatbot() {
                   <LokiBotMascot
                     size="sm"
                     interactive={false}
-                    mode={msg.isStreaming ? "thinking" : status === "ready" ? "ready" : "idle"}
+                    mode={msg.isStreaming ? "thinking" : isReady ? "ready" : "idle"}
                   />
                 )}
 
@@ -448,7 +508,7 @@ export function LokiChatbot() {
         className="flex items-center gap-3 border-t border-line bg-surface px-5 py-4 sm:px-6"
       >
         <label htmlFor="lokibot-input" className="sr-only">
-          Ask LokiBot about Lokeshwaran Naidu
+          Ask Tesseract about Lokeshwaran Naidu
         </label>
         <input
           id="lokibot-input"
@@ -463,7 +523,7 @@ export function LokiChatbot() {
         <button
           type="submit"
           disabled={!input.trim() || isTyping}
-          aria-label="Send message to LokiBot"
+          aria-label="Send message to Tesseract"
           className="tactile-press inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-full bg-accent px-5 text-sm font-semibold text-accent-ink shadow-md shadow-accent/25 transition-transform hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-45"
         >
           <Send className="h-4 w-4" />

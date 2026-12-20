@@ -11,7 +11,7 @@ import { TransitionLink } from "@/components/transition/transition-link";
 import { useTransitionRouter } from "@/components/transition/transition-provider";
 import { IdleRoamPortal } from "@/components/nav/idle-roam-portal";
 import { PlayfulBrandWordmark } from "@/components/nav/playful-brand-wordmark";
-import { useLokiBot } from "@/components/chat/lokibot-provider";
+import { useLokiBotStatus } from "@/components/chat/lokibot-provider";
 import { evaluateNavbarScroll, type NavbarScrollState } from "@/lib/navbar-scroll";
 import {
   NAVBAR_ROUTES,
@@ -66,7 +66,7 @@ export function MorphingGlassNavbar() {
   const isTransitioningRef = useRef(isTransitioning);
   isTransitioningRef.current = isTransitioning;
   const { triggerOverlayWave, mode, toggleMode, mounted, hapticsEnabled } = usePalette();
-  const { status: lokiStatus, progress: lokiProgress } = useLokiBot();
+  const { status: lokiStatus, progress: lokiProgress, isBusy: isLokiBusy } = useLokiBotStatus();
   const isDownloading = lokiStatus === "downloading";
   const isDownloadingRef = useRef(isDownloading);
   isDownloadingRef.current = isDownloading;
@@ -139,7 +139,8 @@ export function MorphingGlassNavbar() {
     onBrandActivated,
     interrupt,
   } = useIdleAttention({
-    enabled: !isOpen && !isHomeArmed && !isAboutArmed && !isReadyTickVisible && !isDownloading,
+    enabled:
+      !isOpen && !isHomeArmed && !isAboutArmed && !isReadyTickVisible && !isDownloading && !isLokiBusy,
     transitioning: isTransitioning,
     targetRef: brandRef,
     onTriggerWave: triggerOverlayWave,

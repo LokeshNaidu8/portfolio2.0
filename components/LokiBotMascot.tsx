@@ -331,7 +331,7 @@ export function LokiBotMascot({
       <div
         role="button"
         tabIndex={interactive ? 0 : -1}
-        aria-label="Interact with LokiBot mascot"
+        aria-label="Interact with Tesseract mascot"
         data-testid="lokibot-mascot"
         data-mode={mode}
         data-input-focused={inputFocused ? "true" : "false"}

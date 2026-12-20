@@ -13,11 +13,10 @@ const field =
  */
 export function ContactForm() {
   const [name, setName] = useState("");
-  const [from, setFrom] = useState("");
   const [message, setMessage] = useState("");
   const [submitted, setSubmitted] = useState(false);
 
-  const ready = Boolean(name.trim() && from.trim() && message.trim());
+  const ready = Boolean(name.trim() && message.trim());
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -26,7 +25,7 @@ export function ContactForm() {
       return;
     }
     triggerHaptic("success");
-    const subject = encodeURIComponent(`Enquiry for ${SITE.name} — ${name.trim()}`);
+    const subject = encodeURIComponent(`Portfolio Inquiry from ${name.trim()}`);
     const body = encodeURIComponent(`${message.trim()}\n\n—\n${name.trim()}`);
     setSubmitted(true);
     window.location.href = `mailto:${SITE.email}?subject=${subject}&body=${body}`;
@@ -47,23 +46,6 @@ export function ContactForm() {
             if (submitted) setSubmitted(false);
           }}
           placeholder="Your full name"
-        />
-      </div>
-
-      <div>
-        <label htmlFor="email" className="eyebrow">
-          Reply-to
-        </label>
-        <input
-          id="email"
-          type="email"
-          className={field}
-          value={from}
-          onChange={(e) => {
-            setFrom(e.target.value);
-            if (submitted) setSubmitted(false);
-          }}
-          placeholder="you@company.com"
         />
       </div>
 
@@ -94,7 +76,7 @@ export function ContactForm() {
 
       {!ready && (
         <p className="font-mono text-[11px] text-muted">
-          Fill in all three fields to send.
+          Fill in both fields to send.
         </p>
       )}
 

@@ -10,7 +10,7 @@ const SHARED_CSP_DIRECTIVES = [
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data: https://fonts.gstatic.com",
-  "connect-src 'self' ws: wss: data: blob: https://api.razorpay.com https://lumberjack.razorpay.com https://*.razorpay.com https://generativelanguage.googleapis.com https://firestore.googleapis.com https://*.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://huggingface.co https://*.huggingface.co https://*.hf.co https://cdn-lfs.huggingface.co https://cdn.jsdelivr.net",
+  "connect-src 'self' ws: wss: data: blob: https://api.razorpay.com https://lumberjack.razorpay.com https://*.razorpay.com https://generativelanguage.googleapis.com https://firestore.googleapis.com https://*.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://huggingface.co https://*.huggingface.co https://*.hf.co https://*.xethub.hf.co https://*.xethub-eu.hf.co https://*.cdn.hf.co https://cdn-lfs.huggingface.co https://cdn.jsdelivr.net https://unpkg.com",
   "frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com https://*.razorpay.com https://*.firebaseapp.com https://accounts.google.com",
   "worker-src 'self' blob:",
   "object-src 'none'",
@@ -26,7 +26,7 @@ const CONTENT_SECURITY_POLICY_DEV = [
 const CONTENT_SECURITY_POLICY_PROD = [
   ...SHARED_CSP_DIRECTIVES.map((dir) =>
     dir.startsWith("connect-src")
-      ? "connect-src 'self' data: blob: https://api.razorpay.com https://lumberjack.razorpay.com https://*.razorpay.com https://generativelanguage.googleapis.com https://firestore.googleapis.com https://*.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://huggingface.co https://*.huggingface.co https://*.hf.co https://cdn-lfs.huggingface.co https://cdn.jsdelivr.net"
+      ? "connect-src 'self' data: blob: https://api.razorpay.com https://lumberjack.razorpay.com https://*.razorpay.com https://generativelanguage.googleapis.com https://firestore.googleapis.com https://*.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://huggingface.co https://*.huggingface.co https://*.hf.co https://*.xethub.hf.co https://*.xethub-eu.hf.co https://*.cdn.hf.co https://cdn-lfs.huggingface.co https://cdn.jsdelivr.net https://unpkg.com"
       : dir,
   ),
   "frame-ancestors 'none'",

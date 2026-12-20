@@ -11,6 +11,7 @@ import {
 } from "@/lib/perf-profile";
 import { detectSoftwareGl, scheduleAfterDraw } from "@/lib/webgl";
 import { triggerHaptic } from "@/lib/haptics";
+import { isLokiBotBusy } from "@/lib/gemmaWorkerSingleton";
 import { attachStudioEnvironment, disposeSceneResources } from "./r3f-helpers";
 import { createMenuPlaqueTexture, createTapriTextures } from "./tapri-textures";
 import {
@@ -1037,6 +1038,11 @@ export function ChaiTapriScene({
         desiredCameraRef.current.animating ||
         isOrbitDragging ||
         hoveredTierId !== null;
+
+      if (!isInteractive && isLokiBotBusy()) {
+        scheduleNext();
+        return;
+      }
 
       if (
         shouldSkipFrame({

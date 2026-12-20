@@ -3,12 +3,13 @@ import { Award, ExternalLink, GraduationCap, Music, Sparkles } from "lucide-reac
 import { KineticHeadline, PageMotion } from "@/components/ui/kinetic-text";
 import { HapticAnchor } from "@/components/ui/haptic-anchor";
 import { LokiChatbot } from "@/components/chat/loki-chatbot";
+import { TesseractArchitectureCard } from "@/components/chat/tesseract-architecture-card";
 import { CERTIFICATIONS, CREATIVE_PURSUITS, EDUCATION, LANGUAGES, SITE, STACK } from "@/lib/site";
 
 export const metadata: Metadata = {
   title: "About Me — Lokesh Naidu",
   description:
-    "Chat with LokiBot (100% browser-only open-source AI), download Lokesh Naidu's resume, and explore his education, certifications, and creative work.",
+    "Chat with Tesseract (100% client-side browser LLM with zero backend server), download Lokesh Naidu's resume, and explore his education, certifications, and creative work.",
 };
 
 export default function AboutPage() {
@@ -17,19 +18,21 @@ export default function AboutPage() {
       <section className="shell pt-24 pb-10 md:pt-32">
         <span className="eyebrow uppercase tracking-[0.18em]">About Me · Interactive AI</span>
         <KineticHeadline
-          words={["Skip", "the", "wall", "of", "text.", "Ask", "LokiBot", "directly."]}
+          words={["Skip", "the", "wall", "of", "text.", "Ask", "Tesseract", "directly."]}
           highlightIndices={[5, 6]}
           className="mt-4 max-w-[18ch]"
         />
         <p className="mt-4 max-w-[58ch] text-base leading-relaxed text-muted">
-          Instead of making you scroll through a sleepy biography, I built a 100% frontend-only,
-          free open-source AI assistant grounded strictly in my real resume and personal quirks.
-          Test it below — or grab my PDF resume right from the chat bar.
+          Instead of making you scroll through a sleepy biography, I built Tesseract — a live
+          proof-of-concept of running a client-side LLM directly in your browser without any
+          server, grounded strictly in my real resume and personal quirks. Test it below — or grab
+          my PDF resume right from the chat bar.
         </p>
 
         {/* Centerpiece: Messaging-App AI Chatbot */}
-        <div className="mt-8">
+        <div className="mt-8 space-y-5">
           <LokiChatbot />
+          <TesseractArchitectureCard />
         </div>
       </section>
 

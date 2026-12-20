@@ -12,6 +12,7 @@ import {
 } from "@/lib/perf-profile";
 import { detectSoftwareGl, scheduleAfterDraw } from "@/lib/webgl";
 import { triggerHaptic } from "@/lib/haptics";
+import { isLokiBotBusy } from "@/lib/gemmaWorkerSingleton";
 import {
   attachStudioEnvironment,
   createContactShadowTexture,
@@ -904,6 +905,11 @@ export function DevWorkstationScene() {
       const isHovered = hoveredMonitorRef.current;
       const isScrolling = now - lastScrollAt < 150;
       const isInteractive = isZoomed || wasZoomed || isHovered || isOrbitDragging;
+
+      if (!isInteractive && isLokiBotBusy()) {
+        scheduleNext();
+        return;
+      }
 
       if (
         dirtyFrames <= 0 &&

@@ -181,7 +181,7 @@ export const FEATURED_PROJECTS: ShowcaseProject[] = [
     year: "2026",
     tagline: "Zero API keys, 100% browser AI, plus a virtual Mumbai Tapri.",
     description:
-      "Interactive Next.js portfolio featuring Three.js 3D worlds, origin-anchored glassmorphic navigation, an in-browser open-source SLM chatbot, and a Razorpay-ready Chai Stall.",
+      "Interactive Next.js portfolio featuring Three.js 3D worlds, origin-anchored glassmorphic navigation, Tesseract — a live proof-of-concept running a client-side LLM directly in the browser without any server — and a Razorpay-ready Chai Stall.",
     stack: ["Next.js", "Three.js", "React Three Fiber", "Framer Motion", "Transformers.js", "HeroUI"],
     accentHue: 222,
     liveUrl: "https://lokeshnaidu.in/",

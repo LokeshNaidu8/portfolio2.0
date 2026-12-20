@@ -119,7 +119,7 @@ export function Hero() {
                 className="tactile-press inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-line bg-surface/85 px-5 py-3.5 text-sm font-semibold text-ink transition-all hover:-translate-y-0.5 hover:border-accent hover:text-accent-text"
               >
                 <Icon icon={MessageSquareText} className="h-4 w-4 text-accent-text" />
-                <CipherText text="Chat with LokiBot" />
+                <CipherText text="Chat with Tesseract" />
               </TransitionLink>
             </Magnetic>
 

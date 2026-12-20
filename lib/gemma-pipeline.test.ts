@@ -1,153 +1,233 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  COMPILE_START_PERCENT,
   COMPILE_WATCHDOG_MS,
+  DOWNLOAD_STALL_TIMEOUT_MS,
   FETCH_MAX_PERCENT,
-  GEMMA_DESKTOP_MODEL_ID,
-  GEMMA_MOBILE_MODEL_ID,
+  GENERATE_WATCHDOG_MS,
+  LFM25_GENERATION_CONFIG,
+  LFM25_MODEL_ID,
+  META_MAX_PERCENT,
   MIN_DESKTOP_BUFFER_BYTES,
+  MIN_WEIGHT_FILE_BYTES,
+  QWEN25_MODEL_ID,
+  SMOLLM2_GENERATION_CONFIG,
+  SMOLLM2_MODEL_ID,
+  WEIGHT_MIN_PERCENT,
+  WORKER_PROGRESS_THROTTLE_MS,
+  WORKER_STREAM_THROTTLE_MS,
+  canOfferDesktopModelToggle,
   detectMobileUserAgent,
   formatByteProgressReadout,
   formatBytesMb,
-  getGemmaStageLabel,
+  formatLocalAiError,
+  getLocalStageLabel,
   getModelBadgeLabel,
-  isDesktopHighMemWebGpu,
+  isHighRamDesktopWebGpu,
+  isMetadataFile,
+  isMobileOrLowEndDevice,
   isOnnxWeightFile,
-  selectGemmaModelPlan,
+  selectLocalModelPlan,
   updateFetchProgress,
   type FetchFileProgress,
 } from "./gemma-pipeline";
 
-test("selectGemmaModelPlan chooses 1B WebGPU q4 on high-mem desktop with 270M fallback chain", () => {
-  const plan = selectGemmaModelPlan({
+test("selectLocalModelPlan uses LiquidAI/LFM2.5-350M-ONNX primary and SmolLM2-360M-Instruct fallback on desktop", () => {
+  const highRamDesktop = {
     hasWebGpu: true,
     maxBufferSize: MIN_DESKTOP_BUFFER_BYTES * 2,
     maxStorageBufferBindingSize: MIN_DESKTOP_BUFFER_BYTES,
     deviceMemoryGb: 8,
+    hardwareConcurrency: 8,
     isCoarsePointer: false,
     isMobileUserAgent: false,
-  });
+  };
 
+  assert.equal(LFM25_MODEL_ID, "LiquidAI/LFM2.5-350M-ONNX");
+  assert.equal(SMOLLM2_MODEL_ID, "HuggingFaceTB/SmolLM2-360M-Instruct");
+  assert.equal(isMobileOrLowEndDevice(highRamDesktop), false);
+  assert.equal(isHighRamDesktopWebGpu(highRamDesktop), true);
+  assert.equal(canOfferDesktopModelToggle(highRamDesktop), true);
+
+  const plan = selectLocalModelPlan(highRamDesktop, "lfm2.5");
   assert.equal(plan.length, 3);
-  assert.equal(plan[0].modelId, GEMMA_DESKTOP_MODEL_ID);
+  assert.equal(plan[0].modelId, LFM25_MODEL_ID);
   assert.equal(plan[0].device, "webgpu");
   assert.equal(plan[0].dtype, "q4");
-  assert.equal(plan[0].badgeLabel, "GEMMA 3 1B IT · WEBGPU");
-  assert.equal(plan[1].modelId, GEMMA_MOBILE_MODEL_ID);
-  assert.equal(plan[1].device, "webgpu");
-  assert.equal(plan[1].dtype, "q4");
-  assert.equal(plan[2].modelId, GEMMA_MOBILE_MODEL_ID);
+  assert.equal(plan[0].useExternalData, true);
+  assert.equal(plan[0].badgeLabel, "LOCAL AI · LFM2.5 350M · WEBGPU");
+  assert.equal(plan[1].modelId, LFM25_MODEL_ID);
+  assert.equal(plan[1].device, "wasm");
+  assert.equal(plan[1].numThreads, 2);
+  assert.equal(plan[2].modelId, SMOLLM2_MODEL_ID);
   assert.equal(plan[2].device, "wasm");
-  assert.equal(plan[2].dtype, "q4");
+  assert.equal(plan[2].useExternalData, false);
+  assert.equal(plan[2].badgeLabel, "LOCAL AI · SMOLLM2 360M · CPU WASM");
+
+  const qwenPlan = selectLocalModelPlan(highRamDesktop, "qwen2.5");
+  assert.equal(qwenPlan[0].modelId, QWEN25_MODEL_ID);
+  assert.equal(qwenPlan[0].device, "webgpu");
+  assert.equal(qwenPlan[0].badgeLabel, "LOCAL AI · QWEN2.5 0.5B · WEBGPU");
+  assert.equal(qwenPlan[qwenPlan.length - 1].modelId, SMOLLM2_MODEL_ID);
+  assert.equal(qwenPlan[qwenPlan.length - 1].device, "wasm");
 });
 
-test("selectGemmaModelPlan routes mobile, low-RAM, low-buffer, and WASM-only devices to Gemma 3 270M q4", () => {
-  const mobileGpu = selectGemmaModelPlan({
+test("selectLocalModelPlan forces mobile and low-end devices onto 1-thread CPU WASM with SmolLM2 fallback", () => {
+  const mobileGpu = selectLocalModelPlan({
     hasWebGpu: true,
     maxBufferSize: MIN_DESKTOP_BUFFER_BYTES * 2,
     maxStorageBufferBindingSize: MIN_DESKTOP_BUFFER_BYTES,
     deviceMemoryGb: 8,
+    hardwareConcurrency: 8,
     isCoarsePointer: true,
     isMobileUserAgent: true,
   });
-  assert.equal(mobileGpu[0].modelId, GEMMA_MOBILE_MODEL_ID);
-  assert.equal(mobileGpu[0].tier, "270m");
-  assert.equal(mobileGpu[0].badgeLabel, "GEMMA 3 270M IT · MOBILE AI");
-  assert.ok(mobileGpu.every((entry) => entry.dtype === "q4"));
+  assert.equal(mobileGpu.length, 2);
+  assert.equal(mobileGpu[0].modelId, LFM25_MODEL_ID);
+  assert.equal(mobileGpu[0].device, "wasm");
+  assert.equal(mobileGpu[0].numThreads, 1);
+  assert.equal(mobileGpu[0].useExternalData, true);
+  assert.equal(mobileGpu[1].modelId, SMOLLM2_MODEL_ID);
+  assert.equal(mobileGpu[1].device, "wasm");
+  assert.equal(mobileGpu[1].numThreads, 1);
+  assert.equal(mobileGpu[1].useExternalData, false);
 
-  assert.equal(
-    isDesktopHighMemWebGpu({
-      hasWebGpu: true,
-      maxBufferSize: MIN_DESKTOP_BUFFER_BYTES - 1,
-      maxStorageBufferBindingSize: MIN_DESKTOP_BUFFER_BYTES - 1,
-      deviceMemoryGb: 16,
-      isCoarsePointer: false,
-      isMobileUserAgent: false,
-    }),
-    false,
-  );
-
-  assert.equal(
-    isDesktopHighMemWebGpu({
-      hasWebGpu: true,
-      maxBufferSize: MIN_DESKTOP_BUFFER_BYTES * 2,
-      maxStorageBufferBindingSize: MIN_DESKTOP_BUFFER_BYTES,
-      deviceMemoryGb: 2,
-      isCoarsePointer: false,
-      isMobileUserAgent: false,
-    }),
-    false,
-  );
-
-  const wasmOnly = selectGemmaModelPlan({
-    hasWebGpu: false,
-    maxBufferSize: 0,
-    maxStorageBufferBindingSize: 0,
-    deviceMemoryGb: null,
+  const lowRamDesktop = selectLocalModelPlan({
+    hasWebGpu: true,
+    maxBufferSize: MIN_DESKTOP_BUFFER_BYTES * 2,
+    maxStorageBufferBindingSize: MIN_DESKTOP_BUFFER_BYTES,
+    deviceMemoryGb: 4,
+    hardwareConcurrency: 8,
     isCoarsePointer: false,
     isMobileUserAgent: false,
   });
-  assert.equal(wasmOnly.length, 1);
-  assert.equal(wasmOnly[0].modelId, GEMMA_MOBILE_MODEL_ID);
-  assert.equal(wasmOnly[0].device, "wasm");
-  assert.equal(wasmOnly[0].dtype, "q4");
+  assert.equal(lowRamDesktop[0].device, "wasm");
+  assert.equal(lowRamDesktop[0].numThreads, 1);
+  assert.equal(lowRamDesktop[1].modelId, SMOLLM2_MODEL_ID);
+
+  const lowCoresDesktop = selectLocalModelPlan({
+    hasWebGpu: true,
+    maxBufferSize: MIN_DESKTOP_BUFFER_BYTES * 2,
+    maxStorageBufferBindingSize: MIN_DESKTOP_BUFFER_BYTES,
+    deviceMemoryGb: 16,
+    hardwareConcurrency: 4,
+    isCoarsePointer: false,
+    isMobileUserAgent: false,
+  });
+  assert.equal(lowCoresDesktop[0].device, "wasm");
+  assert.equal(lowCoresDesktop[0].numThreads, 1);
 });
 
-test("updateFetchProgress caps config-only downloads at 8% and maps ONNX weights up to 85%", () => {
+test("Decoding params, stall watchdogs, throttles, error copy, and labels match spec and are emoji-free", () => {
+  assert.deepEqual(LFM25_GENERATION_CONFIG, {
+    temperature: 0.25,
+    top_p: 0.9,
+    repetition_penalty: 1.08,
+    do_sample: true,
+    max_new_tokens: 120,
+  });
+  assert.deepEqual(SMOLLM2_GENERATION_CONFIG, LFM25_GENERATION_CONFIG);
+  assert.equal(DOWNLOAD_STALL_TIMEOUT_MS, 25_000);
+  assert.equal(COMPILE_WATCHDOG_MS, 30_000);
+  assert.equal(GENERATE_WATCHDOG_MS, 25_000);
+  assert.equal(WORKER_PROGRESS_THROTTLE_MS, 250);
+  assert.equal(WORKER_STREAM_THROTTLE_MS, 80);
+  assert.equal(META_MAX_PERCENT, 5);
+  assert.equal(WEIGHT_MIN_PERCENT, 6);
+  assert.equal(FETCH_MAX_PERCENT, 88);
+  assert.equal(COMPILE_START_PERCENT, 89);
+
+  assert.equal(detectMobileUserAgent("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0)"), true);
+  assert.equal(detectMobileUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)"), false);
+  assert.equal(getModelBadgeLabel("native", "native"), "LOCAL AI · BROWSER NATIVE");
+  assert.equal(getModelBadgeLabel("smollm2", "wasm"), "LOCAL AI · SMOLLM2 360M · CPU WASM");
+  assert.equal(getModelBadgeLabel(null, null), "INSTANT GROUNDED");
+
+  assert.equal(formatLocalAiError("Request stalled"), "Connection stalled — tap Retry");
+  assert.match(formatLocalAiError("Failed to fetch"), /tap Retry/i);
+
+  for (const label of [
+    getLocalStageLabel("probing"),
+    getLocalStageLabel("fetching"),
+    getLocalStageLabel("tokenizer"),
+    getLocalStageLabel("compiling"),
+    getLocalStageLabel("warmup"),
+    getLocalStageLabel("ready"),
+    getLocalStageLabel("error"),
+    getModelBadgeLabel("native", "native"),
+    getModelBadgeLabel("lfm2.5", "webgpu"),
+    getModelBadgeLabel("lfm2.5", "wasm"),
+    getModelBadgeLabel("smollm2", "wasm"),
+    getModelBadgeLabel("qwen2.5", "webgpu"),
+    formatLocalAiError("Failed to fetch"),
+    formatLocalAiError("timeout"),
+  ]) {
+    assert.ok(label.length > 0);
+    assert.doesNotMatch(label, /\p{Extended_Pictographic}/u);
+  }
+});
+
+test("updateFetchProgress reserves 0-5% for metadata/0.2MB graph and 6-88% strictly for weights > 1 MB", () => {
+  assert.equal(isMetadataFile("config.json"), true);
+  assert.equal(isMetadataFile("tokenizer.json"), true);
   assert.equal(isOnnxWeightFile("config.json"), false);
   assert.equal(isOnnxWeightFile("onnx/model_q4.onnx"), true);
   assert.equal(isOnnxWeightFile("onnx/model_q4.onnx_data"), true);
+  assert.equal(MIN_WEIGHT_FILE_BYTES, 1_000_000);
 
   const map = new Map<string, FetchFileProgress>();
 
   const sConfig = updateFetchProgress(
     map,
-    { status: "done", file: "config.json", total: 600 },
+    { status: "done", file: "config.json", total: 1200 },
     0,
   );
-  assert.equal(sConfig.percent, 8);
+  assert.ok(sConfig.percent <= META_MAX_PERCENT);
   assert.equal(sConfig.totalBytes, 0);
+  assert.equal(sConfig.hasRealWeights, false);
+  assert.equal(formatByteProgressReadout(sConfig.loadedBytes, sConfig.totalBytes), "");
 
-  const tenMb = 10 * 1024 * 1024;
-  const twentyMb = 20 * 1024 * 1024;
-
-  const s1 = updateFetchProgress(
+  // 0.2 MB ONNX graph descriptor MUST stay capped at <= 5% and NEVER show "0.2 MB / 0.2 MB"
+  const sGraph = updateFetchProgress(
     map,
-    { status: "progress", file: "onnx/model_q4.onnx", loaded: tenMb, total: twentyMb },
+    { status: "done", file: "onnx/model_q4.onnx", total: 200_000 },
     sConfig.percent,
   );
-  assert.ok(s1.percent >= 42 && s1.percent <= 44);
-  assert.equal(s1.loadedBytes, tenMb);
-  assert.equal(s1.totalBytes, twentyMb);
+  assert.equal(sGraph.percent, META_MAX_PERCENT);
+  assert.equal(sGraph.hasRealWeights, false);
+  assert.equal(sGraph.weightsComplete, false);
+  assert.equal(formatByteProgressReadout(200_000, 200_000), "");
 
-  const s2 = updateFetchProgress(
+  const mb = 1024 * 1024;
+  // Early .onnx_data download must stay low inside 6-88% range
+  const sEarly = updateFetchProgress(
     map,
-    { status: "done", file: "onnx/model_q4.onnx", total: twentyMb },
-    s1.percent,
+    { status: "progress", file: "onnx/model_q4.onnx_data", loaded: 4 * mb, total: 280 * mb },
+    sGraph.percent,
   );
-  assert.equal(s2.percent, FETCH_MAX_PERCENT);
-  assert.equal(s2.loadedBytes, twentyMb);
-  assert.equal(formatByteProgressReadout(s2.loadedBytes, s2.totalBytes), "20.0 MB / 20.0 MB");
-  assert.equal(formatBytesMb(150 * 1024 * 1024), "150 MB");
-});
+  assert.ok(sEarly.percent >= WEIGHT_MIN_PERCENT && sEarly.percent <= 10, `got ${sEarly.percent}%`);
+  assert.equal(sEarly.hasRealWeights, true);
+  assert.equal(sEarly.weightsComplete, false);
+  assert.equal(formatByteProgressReadout(sEarly.loadedBytes, sEarly.totalBytes), "4.0 MB / 280 MB");
 
-test("watchdog, stage labels, badge labels, and UA heuristics match spec and are emoji-free", () => {
-  assert.equal(COMPILE_WATCHDOG_MS, 20_000);
-  assert.equal(detectMobileUserAgent("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0)"), true);
-  assert.equal(detectMobileUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)"), false);
+  // Midpoint .onnx_data download (~50%) maps cleanly near ~47%
+  const sMid = updateFetchProgress(
+    map,
+    { status: "progress", file: "onnx/model_q4.onnx_data", loaded: 140 * mb, total: 280 * mb },
+    sEarly.percent,
+  );
+  assert.ok(sMid.percent >= 45 && sMid.percent <= 50, `got ${sMid.percent}%`);
+  assert.equal(sMid.weightsComplete, false);
 
-  for (const label of [
-    getGemmaStageLabel("probing"),
-    getGemmaStageLabel("fetching"),
-    getGemmaStageLabel("tokenizer"),
-    getGemmaStageLabel("compiling"),
-    getGemmaStageLabel("warmup"),
-    getGemmaStageLabel("ready"),
-    getGemmaStageLabel("error"),
-    getModelBadgeLabel("1b", "webgpu", false),
-    getModelBadgeLabel("270m", "wasm", true),
-  ]) {
-    assert.ok(label.length > 0);
-    assert.doesNotMatch(label, /\p{Extended_Pictographic}/u);
-  }
+  // Completed .onnx_data maps cleanly to 88%
+  const sDone = updateFetchProgress(
+    map,
+    { status: "done", file: "onnx/model_q4.onnx_data", total: 280 * mb },
+    sMid.percent,
+  );
+  assert.equal(sDone.percent, FETCH_MAX_PERCENT);
+  assert.equal(sDone.weightsComplete, true);
+  assert.equal(formatByteProgressReadout(sDone.loadedBytes, sDone.totalBytes), "280 MB / 280 MB");
+  assert.equal(formatBytesMb(150 * mb), "150 MB");
 });

@@ -1,5 +1,5 @@
 import { LOKESH_PROFILE } from "./lokeshProfile";
-import { getBirthdayContext, stripEmojis } from "./lokiKnowledgeBase";
+import { getBirthdayContext, retrieveFactCards, stripEmojis } from "./lokiKnowledgeBase";
 import { EXPERIENCE, FEATURED_PROJECTS, SITE } from "./site";
 
 export type FallbackResponse = {
@@ -16,9 +16,10 @@ export type FallbackOptions = {
 };
 
 /**
- * Strictly grounded deterministic responder backed by Lokesh's centralized personal bio,
- * resume, portfolio projects, and contact details. Used for instant first replies while
- * Gemma 3 1B loads, on low-RAM/offline devices, and as a zero-hallucination guardrail.
+ * Strictly grounded Tier 2 deterministic responder backed by Lokesh's Fact-Card RAG
+ * knowledge base, resume, portfolio projects, and contact details. Used for instant
+ * replies before Local AI is enabled, on low-RAM/offline devices, and as a
+ * zero-hallucination guardrail.
  */
 export function generateGroundedReply(
   rawInput: string,
@@ -60,7 +61,7 @@ export function generateGroundedReply(
   }
 
   // Dynamic Birthday & Age check
-  if (/(birthday|bday|born|birth date|how old|\bage\b|july 8|8th july)/.test(q)) {
+  if (/(birthday|bday|born|birth date|how old|\bage\b|july 8|8th july|dob)/.test(q)) {
     if (bday.isBirthday) {
       return {
         text: stripEmojis(
@@ -77,7 +78,7 @@ export function generateGroundedReply(
   }
 
   // Family / Wife / Marriage story
-  if (/(wife|divya|moopanar|married|marriage|spouse|love marriage|childhood love|family|2012)/.test(q)) {
+  if (/(wife|wifey|divya|moopanar|married|marriage|spouse|love marriage|childhood love|family|2012)/.test(q)) {
     return {
       text: stripEmojis(
         `Lokesh is happily married to his lovely wife ${identity.family.spouse} — ${identity.family.story}`,
@@ -94,8 +95,8 @@ export function generateGroundedReply(
     };
   }
 
-  // Residence & Native Place
-  if (/(bhandup|trichy|tamil nadu|native|hometown|live|lives|residence|suburban|roots)/.test(q)) {
+  // Residence & Native Place (including casual phrasing like "whr u frm")
+  if (/(bhandup|trichy|tamil nadu|native|hometown|live|lives|residence|suburban|roots|whr|where.*from|\bfrm\b)/.test(q)) {
     return {
       text: stripEmojis(
         `Lokesh currently lives in ${identity.residence}, while his native place is ${identity.nativePlace}.`,
@@ -104,7 +105,7 @@ export function generateGroundedReply(
   }
 
   // Motorcycle
-  if (/(bike|motorcycle|yamaha|xsr|xsr 155|ride|riding)/.test(q)) {
+  if (/(bike|motorcycle|motorbike|yamaha|xsr|xsr 155|ride|riding)/.test(q)) {
     return {
       text: stripEmojis(
         `Lokesh rides a ${identity.motorcycle} — taking breaks from backend pipelines to explore Mumbai roads and nearby getaways.`,
@@ -116,7 +117,7 @@ export function generateGroundedReply(
   if (
     /(resume|cv|pdf|download|hire|hiring|open to work|available)/.test(q) ||
     (/\b(job|role)\b/.test(q) &&
-      !/(current|now|working|searchiq|jeena|mirats|experience|career|previous|last)/.test(q))
+      !/(current|now|working|searchiq|jeena|mirats|experience|career|previous|last|what\s+u\s+do|what\s+do\s+you\s+do)/.test(q))
   ) {
     return {
       text: stripEmojis(
@@ -184,9 +185,9 @@ export function generateGroundedReply(
     };
   }
 
-  // Current / last company / experience / career / years
+  // Current / last company / experience / career / years (including "what u do")
   if (
-    /(experience|career|work|company|searchiq|jeena|mirats|years|background|journey|lead|team|last job|current|role)/.test(
+    /(experience|career|work|company|searchiq|jeena|mirats|years|background|journey|lead|team|last job|current|role|what\s+u\s+do|what\s+do\s+you\s+do)/.test(
       q,
     )
   ) {
@@ -227,7 +228,7 @@ export function generateGroundedReply(
   }
 
   // Contact / socials / phone / email / location / connect
-  if (/(contact|email|phone|call|reach|whatsapp|telegram|github|linkedin|where|location|mumbai|connect|instagram|facebook|arratai|social)/.test(q)) {
+  if (/(contact|email|mail|phone|call|reach|whatsapp|telegram|github|linkedin|where|location|mumbai|connect|instagram|facebook|arratai|social)/.test(q)) {
     return {
       text: stripEmojis(
         `Lokesh lives in ${identity.residence} and works in Andheri, Mumbai. You can email him at ${SITE.email}, call or WhatsApp him on ${SITE.phone}, or visit Connect Me for all 8 social platforms (LinkedIn, GitHub, Instagram, Facebook, X, Telegram, WhatsApp, and Arratai).`,
@@ -254,7 +255,19 @@ export function generateGroundedReply(
     };
   }
 
-  // Strict anti-hallucination fallback with direct Email & Phone contact options
+  // Fact-Card BM25 fallback for typos / abbreviations / indirect multi-intent questions
+  const retrieval = retrieveFactCards(rawInput, now, 2);
+  if (!retrieval.isOutOfScope && retrieval.cards.length > 0) {
+    const primary = retrieval.cards[0];
+    return {
+      text: primary.directReply,
+      includeResumeCard: primary.id === "experience_resume" && /\b(resume|cv|pdf|download)\b/i.test(q),
+      includeChaiLink: primary.id === "birthday_chai" && (bday.isBirthday || /\b(chai|tea|treat)\b/i.test(q)),
+      includeContactLinks: primary.id === "contact",
+    };
+  }
+
+  // Strict anti-hallucination Contact fallback with direct Email & Phone options
   return {
     text: stripEmojis(
       `I do not have that specific detail in Lokesh's portfolio or resume knowledge base right now, and I never guess. You can email Lokesh directly at ${SITE.email} or call him on ${SITE.phone} — or ask me about his SearchIQ work, projects, personal bio, or favorite chai.`,

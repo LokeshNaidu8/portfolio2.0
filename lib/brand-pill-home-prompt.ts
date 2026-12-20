@@ -2,8 +2,8 @@ import { normalizeRoutePath } from "./transition-state";
 
 export const HOME_PROMPT_LABEL = "Go to Home";
 export const ABOUT_PROMPT_LABEL = "Go to About Me";
-export const DOWNLOADING_MODEL_LABEL = "Gemma Model";
-export const GEMMA_MODEL_READY_LABEL = "Gemma Model Ready";
+export const DOWNLOADING_MODEL_LABEL = "Local AI";
+export const GEMMA_MODEL_READY_LABEL = "Local AI Ready";
 export const HOME_PROMPT_DURATION_S = 2.9;
 export const ABOUT_PROMPT_DURATION_S = 3.8;
 export const READY_TICK_ABOUT_MS = 2000;
@@ -76,9 +76,9 @@ export function resolveBrandPillClick(params: {
 }
 
 /**
- * Returns the pill label while Gemma downloads:
- * - On `/about`: `"Gemma Model"`
- * - On any other route (`pathname !== "/about"`): `"Gemma {progress}%"`
+ * Returns the pill label while Local AI downloads:
+ * - On `/about`: `"Local AI"`
+ * - On any other route (`pathname !== "/about"`): `"Local AI {progress}%"`
  */
 export function getBrandPillDownloadLabel(
   pathname: string | null | undefined,
@@ -91,7 +91,7 @@ export function getBrandPillDownloadLabel(
     typeof progress === "number" && Number.isFinite(progress)
       ? Math.round(Math.min(100, Math.max(0, progress)))
       : 0;
-  return `Gemma ${safePct}%`;
+  return `Local AI ${safePct}%`;
 }
 
 /**

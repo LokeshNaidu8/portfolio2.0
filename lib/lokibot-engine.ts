@@ -1,8 +1,8 @@
 import { generateGroundedReply } from "./chat-fallback";
 import {
-  buildGemmaSystemPrompt,
+  buildFactCardSystemPrompt,
   isLokeshBirthday,
-  retrieveRelevantKnowledgeSections,
+  retrieveFactCards,
   stripEmojis,
 } from "./lokiKnowledgeBase";
 import { SITE } from "./site";
@@ -48,11 +48,11 @@ export function computeWordSimilarity(a: string, b: string): number {
 }
 
 export const DOWNLOAD_ROTATING_MESSAGES = [
-  "Downloading the model directly in your browser — you can freely switch pages while it runs.",
+  "Downloading Local AI directly in your browser — you can freely switch pages while it runs.",
   "Feel free to explore other pages and look around — the download will not stop.",
   "Visit the Work section to see Lokesh's featured projects while this finishes.",
   "You can track live download progress along the border of the Lokesh Naidu pill at the top left.",
-  "Check out the Buy Me a Chai page while your browser finishes setting up the model.",
+  "Check out the Buy Me a Chai page while your browser finishes setting up Local AI.",
   "Once downloaded, your browser caches the model locally so it loads much faster next time.",
   "Keep exploring — everything will be ready for you when you return here.",
 ] as const;
@@ -72,9 +72,7 @@ export const INITIALIZING_PHASE_MIN_PERCENT = 96;
 export const INITIALIZING_PHASE_MAX_PERCENT = 99;
 
 /**
- * Aggregates multi-file Hugging Face download progress monotonically in [0, 95]
- * from Transformers.js `initiate`, `progress`, and `done` events so completed
- * files never remain slightly below 100% and 96-99% is reserved for ONNX session compilation.
+ * Aggregates multi-file Hugging Face download progress monotonically in [0, 95].
  */
 export function computeDownloadProgressPercent(
   fileMap: Map<string, FileProgressEntry>,
@@ -138,7 +136,9 @@ export function computeDownloadProgressPercent(
 
   if (totalBytes <= 0) {
     if (typeof payload.progress === "number" && Number.isFinite(payload.progress)) {
-      const scaled = Math.round((Math.min(100, Math.max(0, payload.progress)) / 100) * DOWNLOAD_PHASE_MAX_PERCENT);
+      const scaled = Math.round(
+        (Math.min(100, Math.max(0, payload.progress)) / 100) * DOWNLOAD_PHASE_MAX_PERCENT,
+      );
       return Math.min(DOWNLOAD_PHASE_MAX_PERCENT, Math.max(safePrev, scaled));
     }
     return safePrev;
@@ -189,36 +189,58 @@ export function sanitizeChatHistoryForSlm(
 }
 
 export function retrieveFocusedProfileFacts(userQuery: string, now = new Date()): string {
-  return retrieveRelevantKnowledgeSections(userQuery, now)
-    .map((section) => `[${section.title}]\n${section.content}`)
-    .join("\n\n");
+  const result = retrieveFactCards(userQuery, now, 2);
+  if (result.isOutOfScope) {
+    return `No matching fact found. Share Lokesh's email ${SITE.email} and phone ${SITE.phone}.`;
+  }
+  return result.contextText;
 }
 
 export function buildFocusedSlmSystemPrompt(userQuery: string, now = new Date()): string {
-  return buildGemmaSystemPrompt(userQuery, now);
+  return buildFactCardSystemPrompt(userQuery, now).systemPrompt;
 }
 
 /**
- * Removes residual Gemma 3 / chat-template special tokens, role prefixes, and any emojis.
+ * Removes residual LFM2.5 / ChatML / Qwen2.5 / Gemma 3 special tokens,
+ * `<think>...</think>` reasoning blocks, role prefixes, trailing repetition loops, and emojis.
  */
 export function cleanSlmOutput(raw: string): string {
-  const cleanedTokens = raw
+  let cleaned = raw
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/<\/?think>/gi, "")
+    .replace(/<\|startoftext\|>/gi, "")
     .replace(/<start_of_turn>(?:user|model|system)?\s*/gi, "")
     .replace(/<end_of_turn>/gi, "")
     .replace(/<\/?(?:bos|eos|pad)>/gi, "")
     .replace(/<\|im_start\|>(?:system|user|assistant)?/gi, "")
     .replace(/<\|im_end\|>/gi, "")
-    .replace(/<\|endoftext\|>/gi, "")
+    .replace(/<\|(?:assistant|user|system|endoftext)\|>/gi, "")
     .trim()
-    .replace(/^(?:assistant|model|lokibot)\s*:\s*/i, "")
+    .replace(/^(?:assistant|model|tesseract|lokibot|answer)\s*:\s*/i, "")
     .trim();
 
-  return stripEmojis(cleanedTokens);
+  // Trim exact repeated sentence tail if model starts looping
+  const sentences = cleaned.split(/(?<=[.!?])\s+/);
+  if (sentences.length > 1) {
+    const seen = new Set<string>();
+    const kept: string[] = [];
+    for (const s of sentences) {
+      const key = s.toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (key.length > 12 && seen.has(key)) {
+        break;
+      }
+      if (key.length > 12) seen.add(key);
+      kept.push(s);
+    }
+    cleaned = kept.join(" ").trim();
+  }
+
+  return stripEmojis(cleaned);
 }
 
 function hasRepetitionLoop(text: string): boolean {
   const words = tokenizeForSimilarity(text);
-  if (words.length < 12) return false;
+  if (words.length < 10) return false;
   const trigramCounts = new Map<string, number>();
   for (let i = 0; i <= words.length - 3; i += 1) {
     const tri = `${words[i]} ${words[i + 1]} ${words[i + 2]}`;
@@ -226,6 +248,14 @@ function hasRepetitionLoop(text: string): boolean {
     if (count >= 3) return true;
     trigramCounts.set(tri, count);
   }
+  return false;
+}
+
+function isGarbledOutput(text: string): boolean {
+  if (!text || text.length < 14) return true;
+  const alphaNum = (text.match(/[a-z0-9]/gi) ?? []).length;
+  if (alphaNum / text.length < 0.55) return true;
+  if (/([!?.,;:])\1{4,}/.test(text)) return true;
   return false;
 }
 
@@ -267,16 +297,16 @@ export function validateOrRepairSlmReply({
     includeContactLinks: grounded.includeContactLinks,
   });
 
-  if (cleaned.length < 14) {
+  if (isGarbledOutput(cleaned)) {
     return reject();
   }
 
   if (
-    /CRITICAL RULES:|VERIFIED KNOWLEDGE:|CONTACT FALLBACK RULE:|SPECIAL BIRTHDAY MODE|STRICT GROUNDING RULES|PROFILE JSON/i.test(
+    /CRITICAL RULES:|VERIFIED KNOWLEDGE:|CONTACT FALLBACK RULE:|SPECIAL BIRTHDAY MODE|STRICT GROUNDING RULES|PROFILE JSON|Never invent facts, never repeat the prompt|never output raw bullet dumps/i.test(
       cleaned,
     ) ||
     /\{"identity":\s*\{/.test(cleaned) ||
-    /<start_of_turn>|<end_of_turn>|<\|im_|(?:^|\n)(?:assistant|model)\n/i.test(cleaned)
+    /<start_of_turn>|<end_of_turn>|<\|im_|(?:^|\n)(?:assistant|model|system)\n/i.test(cleaned)
   ) {
     return reject();
   }

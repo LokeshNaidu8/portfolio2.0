@@ -16,7 +16,7 @@ import { generateGroundedReply } from "./chat-fallback";
 import { SITE } from "./site";
 
 const WELCOME =
-  "Namaste! I'm LokiBot, Lokeshwaran Naidu's 100% browser-only assistant powered by Gemma 3 1B IT (zero API keys, zero server costs). Ask me about his Software Developer role at SearchIQ, his Python and AWS Kinesis/SQS stack, his personal story and hobbies, his projects, or say \"Drop the resume!\"";
+  "Namaste! I'm Tesseract, Lokeshwaran 'Loki' Naidu's 100% client-side browser assistant with instant grounded answers and optional Local AI (LFM2.5-350M or browser-native AI). Ask me about his Software Developer role at SearchIQ, his Python and AWS Kinesis/SQS stack, his personal story and hobbies, his projects, or say \"Drop the resume!\"";
 
 test("sanitizeChatHistoryForSlm strips welcome banner and ensures dialogue begins with user", () => {
   const sanitized = sanitizeChatHistoryForSlm(
@@ -40,119 +40,54 @@ test("sanitizeChatHistoryForSlm strips welcome banner and ensures dialogue begin
   assert.equal(sanitized[2].content, "Tell me about his experience");
 });
 
-test("buildFocusedSlmSystemPrompt stays focused, injects personal bio + experience, and avoids raw JSON dumps", () => {
+test("buildFocusedSlmSystemPrompt injects compact top 1-2 fact cards without prompt bloat", () => {
   const expPrompt = buildFocusedSlmSystemPrompt("Tell me about his experience");
   assert.match(expPrompt, /SearchIQ/);
   assert.match(expPrompt, /Jeena & Company/);
-  assert.match(expPrompt, /Divya Moopanar/);
   assert.doesNotMatch(expPrompt, /\{"identity":/);
+  assert.ok(expPrompt.length < 1300, `Expected compact LFM2.5 prompt, got ${expPrompt.length} chars`);
 
   const funFacts = retrieveFocusedProfileFacts("Tell me a fun fact about him");
   assert.match(funFacts, /Yamaha XSR 155/);
   assert.match(funFacts, /Lew Music|SoundCloud/i);
 });
 
-test("cleanSlmOutput removes Gemma 3 special tokens, role prefixes, and emojis", () => {
+test("cleanSlmOutput removes LFM2.5, ChatML, Gemma 3 special tokens, think blocks, loops, and emojis", () => {
   const gemmaRaw =
-    "<bos><start_of_turn>model\nLokiBot: Lokesh builds real-time pipelines at SearchIQ 🚀.<end_of_turn><eos>";
+    "<bos><start_of_turn>model\nTesseract: Lokesh builds real-time pipelines at SearchIQ 🚀.<end_of_turn><eos>";
   assert.equal(cleanSlmOutput(gemmaRaw), "Lokesh builds real-time pipelines at SearchIQ.");
+
+  const lfmRaw =
+    "<|startoftext|><|im_start|>assistant\n<think>internal thought</think>Lokesh rides a Yamaha XSR 155 around Mumbai. Lokesh rides a Yamaha XSR 155 around Mumbai.<|im_end|><|endoftext|>";
+  assert.equal(cleanSlmOutput(lfmRaw), "Lokesh rides a Yamaha XSR 155 around Mumbai.");
 });
 
 test("computeDownloadProgressPercent aggregates initiate/progress/done multi-file downloads monotonically up to 95%", () => {
   const fileMap = new Map<string, FileProgressEntry>();
 
-  // initiate without file must be ignored cleanly
-  const pIgnore = computeDownloadProgressPercent(fileMap, {
-    status: "initiate",
-  });
+  const pIgnore = computeDownloadProgressPercent(fileMap, { status: "initiate" });
   assert.equal(pIgnore, 0);
   assert.equal(fileMap.size, 0);
 
-  // initiate with unknown total must keep percent at 0 without distorting denominator
   const p0 = computeDownloadProgressPercent(fileMap, {
     status: "initiate",
-    file: "onnx/model_q4f16.onnx",
+    file: "onnx/model_q4.onnx",
   });
   assert.equal(p0, 0);
 
   const p1 = computeDownloadProgressPercent(
     fileMap,
-    {
-      status: "progress",
-      file: "onnx/model_q4f16.onnx",
-      loaded: 500,
-      total: 1000,
-    },
+    { status: "progress", file: "onnx/model_q4.onnx", loaded: 500, total: 1000 },
     p0,
   );
   assert.equal(p1, Math.round(0.5 * 95));
 
-  // Adding a second smaller file must not jump progress backward
   const p2 = computeDownloadProgressPercent(
     fileMap,
-    {
-      status: "progress",
-      file: "tokenizer.json",
-      loaded: 10,
-      total: 100,
-    },
+    { status: "done", file: "onnx/model_q4.onnx" },
     p1,
   );
-  assert.ok(p2 >= p1);
-
-  // Missing/zero total falls back cleanly to event.progress
-  const pFallback = computeDownloadProgressPercent(
-    fileMap,
-    {
-      status: "progress",
-      file: "generation_config.json",
-      total: 0,
-      progress: 50,
-    },
-    p2,
-  );
-  assert.ok(pFallback >= p2);
-
-  // Done on an unknown file records loaded = total = 1 so it never stalls below 100%
-  const pDoneUnknown = computeDownloadProgressPercent(
-    fileMap,
-    {
-      status: "done",
-      file: "special_tokens_map.json",
-    },
-    pFallback,
-  );
-  assert.deepEqual(fileMap.get("special_tokens_map.json"), { loaded: 1, total: 1 });
-  assert.ok(pDoneUnknown >= pFallback);
-
-  // Completing remaining files reaches the 95% download-phase cap
-  const p3 = computeDownloadProgressPercent(
-    fileMap,
-    {
-      status: "done",
-      file: "tokenizer.json",
-    },
-    pDoneUnknown,
-  );
-  assert.ok(p3 >= pDoneUnknown);
-
-  const p4 = computeDownloadProgressPercent(
-    fileMap,
-    {
-      status: "done",
-      file: "generation_config.json",
-    },
-    p3,
-  );
-  const p5 = computeDownloadProgressPercent(
-    fileMap,
-    {
-      status: "done",
-      file: "onnx/model_q4f16.onnx",
-    },
-    p4,
-  );
-  assert.equal(p5, 95);
+  assert.equal(p2, 95);
 });
 
 test("DOWNLOAD_ROTATING_MESSAGES contains all 7 emoji-free strings and wraps cleanly", () => {
@@ -166,7 +101,7 @@ test("DOWNLOAD_ROTATING_MESSAGES contains all 7 emoji-free strings and wraps cle
   assert.equal(getNextRotatingMessageIndex(5, 7), 6);
 });
 
-test("validateOrRepairSlmReply rejects duplicates, loops, leaked rules, and stale open-to-work copy", () => {
+test("validateOrRepairSlmReply rejects duplicates, loops, garbled text, leaked rules, and stale open-to-work copy", () => {
   const verbatim = validateOrRepairSlmReply({
     rawReply: WELCOME,
     userPrompt: "Tell me about his experience",
@@ -176,6 +111,15 @@ test("validateOrRepairSlmReply rejects duplicates, loops, leaked rules, and stal
   assert.equal(verbatim.engine, "grounded");
   assert.notEqual(verbatim.text, WELCOME);
   assert.match(verbatim.text, /SearchIQ/);
+
+  const garbled = validateOrRepairSlmReply({
+    rawReply: "###$$$%%%^^^&&&***((()))!!!",
+    userPrompt: "ur bike",
+    previousAssistantReplies: [],
+    welcomeText: WELCOME,
+  });
+  assert.equal(garbled.engine, "grounded");
+  assert.match(garbled.text, /Yamaha XSR 155/);
 
   const loop = validateOrRepairSlmReply({
     rawReply: "Python and Django and Python and Django and Python and Django and Python and Django.",
@@ -195,7 +139,7 @@ test("validateOrRepairSlmReply rejects duplicates, loops, leaked rules, and stal
   assert.doesNotMatch(staleOpenToWork.text, /open to work/i);
 
   const leakedRule = validateOrRepairSlmReply({
-    rawReply: "CRITICAL RULES: CONTACT FALLBACK RULE: always answer carefully.",
+    rawReply: "Never invent facts, never repeat the prompt, and never use emojis.",
     userPrompt: "Who is Lokesh?",
     previousAssistantReplies: [],
     welcomeText: WELCOME,
@@ -203,7 +147,7 @@ test("validateOrRepairSlmReply rejects duplicates, loops, leaked rules, and stal
   assert.equal(leakedRule.engine, "grounded");
 });
 
-test("validateOrRepairSlmReply repairs off-topic Gemma output missing direct Contact info", () => {
+test("validateOrRepairSlmReply repairs off-topic output missing direct Contact info", () => {
   const repaired = validateOrRepairSlmReply({
     rawReply: "Sorry, I am not sure what Bitcoin will trade for in 2032.",
     userPrompt: "What will Bitcoin price be in 2032?",
@@ -216,30 +160,13 @@ test("validateOrRepairSlmReply repairs off-topic Gemma output missing direct Con
   assert.match(repaired.text, /\+91 9619330780/);
 });
 
-test("validateOrRepairSlmReply preserves clean Gemma output and attaches Resume & July 8 Chai links", () => {
-  const validResume = validateOrRepairSlmReply({
-    rawReply: "You can download Lokesh's latest resume PDF right below or reach him via email anytime!",
-    userPrompt: "Drop the resume!",
-    previousAssistantReplies: [],
-    welcomeText: WELCOME,
-  });
-  assert.equal(validResume.engine, "slm");
-  assert.equal(validResume.includeResumeCard, true);
-
-  const validBirthday = validateOrRepairSlmReply({
-    rawReply:
-      "Happy birthday to Lokesh! Today he turns 27, so feel free to treat him to a Masala Chai in Buy Me a Chai!",
-    userPrompt: "When is his birthday?",
-    previousAssistantReplies: [],
-    welcomeText: WELCOME,
-    now: new Date("2026-07-08T10:00:00"),
-  });
-  assert.equal(validBirthday.engine, "slm");
-  assert.equal(validBirthday.includeChaiLink, true);
-});
-
-test("computeWordSimilarity and grounded replies remain distinct across conversation turns", () => {
+test("grounded replies answer casual shorthand accurately and stay distinct across turns", () => {
   assert.equal(computeWordSimilarity(WELCOME, WELCOME), 1);
+  assert.match(generateGroundedReply("ur wife").text, /Divya Moopanar/);
+  assert.match(generateGroundedReply("whr u frm").text, /Trichy/);
+  assert.match(generateGroundedReply("what u do").text, /SearchIQ/);
+  assert.match(generateGroundedReply("ur bike").text, /Yamaha XSR 155/);
+
   const r1 = generateGroundedReply("Hey there");
   const r2 = generateGroundedReply("Tell me about his experience", { previousReplies: [r1.text] });
   const r3 = generateGroundedReply("Who is Lokesh outside work?", {

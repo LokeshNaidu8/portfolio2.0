@@ -23,7 +23,7 @@ const PLAYGROUND_CARDS = [
   {
     href: "/about",
     eyebrow: "02 · 100% Free Browser AI",
-    title: "Ask LokiBot Anything",
+    title: "Ask Tesseract Anything",
     body: "Chat with an open-source in-browser AI trained on my resume, quirks, and zero hallucinations — plus 1-click PDF resume.",
     cta: "Start chatting",
     icon: Bot,

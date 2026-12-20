@@ -7,44 +7,53 @@ import {
   env,
 } from "@huggingface/transformers";
 import {
+  COMPILE_END_PERCENT,
   COMPILE_START_PERCENT,
   FETCH_MAX_PERCENT,
   READY_PERCENT,
   TOKENIZER_END_PERCENT,
   TOKENIZER_START_PERCENT,
   WARMUP_PERCENT,
+  WORKER_PROGRESS_THROTTLE_MS,
+  WORKER_STREAM_THROTTLE_MS,
   detectMobileUserAgent,
+  formatLocalAiError,
+  getGenerationConfigForTier,
+  isExternalDataFile,
   isOnnxWeightFile,
-  selectGemmaModelPlan,
+  selectLocalModelPlan,
   updateFetchProgress,
   type FetchFileProgress,
   type FetchProgressEvent,
-  type GemmaDeviceType,
-  type GemmaModelPlanEntry,
-  type GemmaModelTier,
   type HardwareProbe,
+  type LocalDeviceType,
+  type LocalModelChoice,
+  type LocalModelPlanEntry,
+  type LocalModelTier,
 } from "./gemma-pipeline";
+import { buildFactCardSystemPrompt } from "./lokiKnowledgeBase";
 import {
-  buildFocusedSlmSystemPrompt,
   cleanSlmOutput,
   sanitizeChatHistoryForSlm,
   validateOrRepairSlmReply,
 } from "./lokibot-engine";
 
-// Transformers.js v4 WebGPU C++ EP runtime setup (zero backend, browser cache enabled)
+// Transformers.js v4 runtime setup (zero backend, browser cache enabled)
 const ORT_WEB_FALLBACK_VERSION = "1.31.0-dev.20260914-8d85527a0";
 env.allowLocalModels = false;
 env.allowRemoteModels = true;
 env.useBrowserCache = true;
+const onnxVersionsInit = (env.backends?.onnx as { versions?: { web?: string } } | undefined)?.versions;
+const RESOLVED_ORT_VERSION = onnxVersionsInit?.web || ORT_WEB_FALLBACK_VERSION;
+const ORT_DIST_URL = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${RESOLVED_ORT_VERSION}/dist/`;
 if (env.backends?.onnx?.wasm) {
-  const onnxVersions = (env.backends.onnx as { versions?: { web?: string } }).versions;
-  const ortVersion = onnxVersions?.web || ORT_WEB_FALLBACK_VERSION;
   env.backends.onnx.wasm.proxy = false;
-  env.backends.onnx.wasm.wasmPaths = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ortVersion}/dist/`;
+  env.backends.onnx.wasm.numThreads = 1;
 }
 
 type ClientProbeHints = {
   deviceMemoryGb?: number | null;
+  hardwareConcurrency?: number | null;
   isCoarsePointer?: boolean;
   isMobileUserAgent?: boolean;
 };
@@ -53,8 +62,8 @@ type WorkerInMessage =
   | {
       type: "load";
       hints?: ClientProbeHints;
-      forceMobileTier?: boolean;
-      preferredPlanEntry?: GemmaModelPlanEntry;
+      preferredModel?: LocalModelChoice;
+      preferredPlanEntry?: LocalModelPlanEntry;
     }
   | {
       type: "generate";
@@ -65,6 +74,7 @@ type WorkerInMessage =
     };
 
 type TokenizerLike = {
+  eos_token_id?: number | number[];
   apply_chat_template: (
     messages: Array<{ role: string; content: string }>,
     options?: Record<string, unknown>,
@@ -79,9 +89,15 @@ type CausalModelLike = {
 
 let activeTokenizer: TokenizerLike | null = null;
 let activeModel: CausalModelLike | null = null;
-let activeEntry: GemmaModelPlanEntry | null = null;
-let activeDevice: GemmaDeviceType = "wasm";
-let activeTier: GemmaModelTier = "270m";
+let activeEntry: LocalModelPlanEntry | null = null;
+let activeDevice: Exclude<LocalDeviceType, "native"> = "wasm";
+let activeTier: Exclude<LocalModelTier, "native"> = "lfm2.5";
+
+function extractUrlFromError(err: unknown): string {
+  const msg = err instanceof Error ? `${err.message} ${err.stack ?? ""}` : String(err ?? "");
+  const match = msg.match(/https?:\/\/[^\s"'<>)]+/i);
+  return match ? match[0] : "";
+}
 
 async function runHardwareProbe(hints?: ClientProbeHints): Promise<HardwareProbe> {
   let hasWebGpu = false;
@@ -101,7 +117,30 @@ async function runHardwareProbe(hints?: ClientProbeHints): Promise<HardwareProbe
       deviceMemory?: number;
     };
 
-    if (nav?.gpu) {
+    const deviceMemoryGb =
+      typeof hints?.deviceMemoryGb === "number"
+        ? hints.deviceMemoryGb
+        : typeof nav?.deviceMemory === "number"
+          ? nav.deviceMemory
+          : null;
+    const hardwareConcurrency =
+      typeof hints?.hardwareConcurrency === "number"
+        ? hints.hardwareConcurrency
+        : typeof nav?.hardwareConcurrency === "number"
+          ? nav.hardwareConcurrency
+          : null;
+    const ua = typeof nav?.userAgent === "string" ? nav.userAgent : "";
+    const isMobileUserAgent = Boolean(hints?.isMobileUserAgent ?? detectMobileUserAgent(ua));
+    const isCoarsePointer = Boolean(hints?.isCoarsePointer ?? false);
+
+    // Keep mobile GPU 100% free: skip WebGPU probing entirely on mobile or low-end devices
+    const skipGpu =
+      isMobileUserAgent ||
+      isCoarsePointer ||
+      (typeof deviceMemoryGb === "number" && deviceMemoryGb <= 4) ||
+      (typeof hardwareConcurrency === "number" && hardwareConcurrency <= 4);
+
+    if (!skipGpu && nav?.gpu) {
       const adapter = await nav.gpu.requestAdapter({ powerPreference: "high-performance" });
       if (adapter) {
         hasWebGpu = true;
@@ -110,22 +149,12 @@ async function runHardwareProbe(hints?: ClientProbeHints): Promise<HardwareProbe
       }
     }
 
-    const deviceMemoryGb =
-      typeof hints?.deviceMemoryGb === "number"
-        ? hints.deviceMemoryGb
-        : typeof nav?.deviceMemory === "number"
-          ? nav.deviceMemory
-          : null;
-
-    const ua = typeof nav?.userAgent === "string" ? nav.userAgent : "";
-    const isMobileUserAgent = Boolean(hints?.isMobileUserAgent ?? detectMobileUserAgent(ua));
-    const isCoarsePointer = Boolean(hints?.isCoarsePointer ?? false);
-
     return {
       hasWebGpu,
       maxBufferSize,
       maxStorageBufferBindingSize,
       deviceMemoryGb,
+      hardwareConcurrency,
       isCoarsePointer,
       isMobileUserAgent,
     };
@@ -135,6 +164,7 @@ async function runHardwareProbe(hints?: ClientProbeHints): Promise<HardwareProbe
       maxBufferSize: 0,
       maxStorageBufferBindingSize: 0,
       deviceMemoryGb: hints?.deviceMemoryGb ?? null,
+      hardwareConcurrency: hints?.hardwareConcurrency ?? null,
       isCoarsePointer: Boolean(hints?.isCoarsePointer ?? false),
       isMobileUserAgent: Boolean(hints?.isMobileUserAgent ?? false),
     };
@@ -206,135 +236,202 @@ async function tokenizeConversation(
   return tokenizer(promptText, { add_special_tokens: false });
 }
 
-async function loadExplicitPlanEntry(entry: GemmaModelPlanEntry): Promise<void> {
+async function loadExplicitPlanEntry(entry: LocalModelPlanEntry): Promise<void> {
+  // Apply hardware-safe thread count and plain WASM bundle BEFORE creating the ONNX session
+  // (plain ort-wasm-simd-threaded.{mjs,wasm} supports GatherBlockQuantized kernels needed by LFM2.5)
+  if (env.backends?.onnx?.wasm) {
+    env.backends.onnx.wasm.proxy = false;
+    env.backends.onnx.wasm.numThreads = entry.numThreads;
+    if (entry.device === "wasm") {
+      env.backends.onnx.wasm.wasmPaths = {
+        mjs: `${ORT_DIST_URL}ort-wasm-simd-threaded.mjs`,
+        wasm: `${ORT_DIST_URL}ort-wasm-simd-threaded.wasm`,
+      };
+    } else {
+      env.backends.onnx.wasm.wasmPaths = {
+        mjs: `${ORT_DIST_URL}ort-wasm-simd-threaded.asyncify.mjs`,
+        wasm: `${ORT_DIST_URL}ort-wasm-simd-threaded.asyncify.wasm`,
+      };
+    }
+  }
+
   const fileMap = new Map<string, FetchFileProgress>();
-  let fetchPercent = 2;
+  let fetchPercent = 1;
   let enteredCompile = false;
-  let hasSeenWeightFile = false;
+  let lastPostedPercent = -1;
+  let lastPostedAt = 0;
+  let lastBytesTickAt = 0;
+  let lastLoadedBytes = 0;
+  let lastTotalBytes = 0;
+  let lastFailedUrl = "";
 
   self.postMessage({
     type: "stage",
     stage: "fetching",
-    percent: 2,
+    percent: 1,
     loadedBytes: 0,
     totalBytes: 0,
     model: entry.modelId,
     tier: entry.tier,
     device: entry.device,
     badgeLabel: entry.badgeLabel,
-    message: `Fetching ${entry.shortLabel} (${entry.device.toUpperCase()}) weights...`,
+    message: `Fetching ${entry.shortLabel} (${entry.approxSizeLabel}, ${entry.device.toUpperCase()})...`,
   });
 
-  // Step 1: Explicitly load AutoModelForCausalLM (strictly dtype: "q4")
-  const model = (await AutoModelForCausalLM.from_pretrained(entry.modelId, {
+  const modelOptions: Record<string, unknown> = {
     device: entry.device,
-    dtype: "q4",
+    dtype: entry.dtype,
+    ...(entry.useExternalData ? { use_external_data_format: true } : {}),
     progress_callback: (info: FetchProgressEvent) => {
       const eventStatus = info.status ?? "progress";
-      if (isOnnxWeightFile(info.file)) {
-        hasSeenWeightFile = true;
-      }
-
-      // Only enter "compiling" once an actual ONNX weight file has been seen and finished fetching,
-      // preventing small config.json completions from prematurely jumping progress to 93%.
-      if (eventStatus === "ready") {
-        if (!enteredCompile && hasSeenWeightFile && fetchPercent >= 75) {
-          enteredCompile = true;
-          self.postMessage({
-            type: "stage",
-            stage: "compiling",
-            percent: COMPILE_START_PERCENT,
-            model: entry.modelId,
-            tier: entry.tier,
-            device: entry.device,
-            badgeLabel: entry.badgeLabel,
-            message: `Compiling ${entry.shortLabel} local runtime (${entry.device.toUpperCase()})...`,
-          });
-        }
-        return;
+      const fileName = info.file?.trim() ?? "";
+      if (fileName) {
+        lastFailedUrl = `https://huggingface.co/${entry.modelId}/resolve/main/${fileName}`;
       }
 
       const snap = updateFetchProgress(fileMap, info, fetchPercent);
       fetchPercent = snap.percent;
 
-      self.postMessage({
-        type: "progress",
-        stage: enteredCompile ? "compiling" : "fetching",
-        percent: enteredCompile ? COMPILE_START_PERCENT : snap.percent,
-        loadedBytes: snap.loadedBytes,
-        totalBytes: snap.totalBytes,
-        file: info.file ?? "",
-        status: eventStatus,
-        model: entry.modelId,
-        tier: entry.tier,
-        device: entry.device,
-        badgeLabel: entry.badgeLabel,
-      });
+      const bytesIncreased = snap.loadedBytes > lastLoadedBytes;
+      if (snap.loadedBytes > lastLoadedBytes) lastLoadedBytes = snap.loadedBytes;
+      if (snap.totalBytes > lastTotalBytes) lastTotalBytes = snap.totalBytes;
 
-      if (!enteredCompile && hasSeenWeightFile && snap.percent >= FETCH_MAX_PERCENT) {
+      const now = performance.now();
+
+      // Emit a silent heartbeat whenever bytes grow (even if integer % hasn't changed on slow mobile networks)
+      // so the singleton stall watchdog never kills an active download.
+      if (
+        (bytesIncreased || eventStatus === "initiate" || eventStatus === "done") &&
+        now - lastBytesTickAt >= 1200
+      ) {
+        lastBytesTickAt = now;
+        self.postMessage({
+          type: "bytes-tick",
+          loadedBytes: lastLoadedBytes,
+          totalBytes: lastTotalBytes,
+          file: fileName,
+        });
+      }
+
+      // Only transition to "compiling" (89%+) once real weight files (> 1 MB) have actually finished downloading.
+      if (
+        !enteredCompile &&
+        snap.weightsComplete &&
+        (eventStatus === "ready" || snap.percent >= FETCH_MAX_PERCENT)
+      ) {
         enteredCompile = true;
         self.postMessage({
           type: "stage",
           stage: "compiling",
           percent: COMPILE_START_PERCENT,
-          loadedBytes: snap.loadedBytes,
-          totalBytes: snap.totalBytes,
+          loadedBytes: lastLoadedBytes,
+          totalBytes: lastTotalBytes,
           model: entry.modelId,
           tier: entry.tier,
           device: entry.device,
           badgeLabel: entry.badgeLabel,
-          message: `Compiling ${entry.shortLabel} local runtime (${entry.device.toUpperCase()})...`,
+          message: `Compiling ${entry.shortLabel} runtime (${entry.device.toUpperCase()})...`,
+        });
+        lastPostedPercent = COMPILE_START_PERCENT;
+        lastPostedAt = now;
+        return;
+      }
+
+      if (eventStatus === "ready") {
+        return;
+      }
+
+      // Throttle UI progress updates: max once every 250ms AND only when integer % changes
+      // (flush immediately when a real weight file finishes so MB totals stay exact)
+      const isRealWeightDone =
+        eventStatus === "done" &&
+        (isExternalDataFile(fileName) ||
+          (isOnnxWeightFile(fileName) && snap.hasRealWeights));
+      const targetPercent = enteredCompile ? COMPILE_START_PERCENT : snap.percent;
+
+      if (
+        isRealWeightDone ||
+        (targetPercent !== lastPostedPercent &&
+          now - lastPostedAt >= WORKER_PROGRESS_THROTTLE_MS)
+      ) {
+        lastPostedPercent = targetPercent;
+        lastPostedAt = now;
+        self.postMessage({
+          type: "progress",
+          stage: enteredCompile ? "compiling" : "fetching",
+          percent: targetPercent,
+          loadedBytes: lastLoadedBytes,
+          totalBytes: lastTotalBytes,
+          file: fileName,
+          status: eventStatus,
+          model: entry.modelId,
+          tier: entry.tier,
+          device: entry.device,
+          badgeLabel: entry.badgeLabel,
         });
       }
     },
-  })) as unknown as CausalModelLike;
+  };
 
-  // Step 2: Explicitly load AutoTokenizer (86% -> 92%)
+  let model: CausalModelLike;
+  try {
+    model = (await AutoModelForCausalLM.from_pretrained(
+      entry.modelId,
+      modelOptions,
+    )) as unknown as CausalModelLike;
+  } catch (err) {
+    const errUrl = extractUrlFromError(err) || lastFailedUrl;
+    console.warn(
+      "[LokiBot Worker] Model load failed:",
+      entry.modelId,
+      entry.device,
+      errUrl ? `url=${errUrl}` : "",
+      err instanceof Error ? err.message : err,
+    );
+    throw err;
+  }
+
+  // Step 2: Load AutoTokenizer inside compiling phase (91% -> 95%)
   self.postMessage({
     type: "stage",
     stage: "tokenizer",
     percent: TOKENIZER_START_PERCENT,
+    loadedBytes: lastLoadedBytes,
+    totalBytes: lastTotalBytes,
     model: entry.modelId,
     tier: entry.tier,
     device: entry.device,
     badgeLabel: entry.badgeLabel,
-    message: `Loading ${entry.shortLabel} tokenizer...`,
+    message: `Compiling ${entry.shortLabel} tokenizer...`,
   });
 
   const tokenizer = (await AutoTokenizer.from_pretrained(entry.modelId)) as unknown as TokenizerLike;
 
   self.postMessage({
     type: "stage",
-    stage: "tokenizer",
-    percent: TOKENIZER_END_PERCENT,
-    model: entry.modelId,
-    tier: entry.tier,
-    device: entry.device,
-    badgeLabel: entry.badgeLabel,
-    message: "Tokenizer ready — finalizing runtime...",
-  });
-
-  // Step 3: Compiling confirmation + 1-token warm-up check (93% -> 99% -> 100%)
-  self.postMessage({
-    type: "stage",
     stage: "compiling",
-    percent: 96,
+    percent: TOKENIZER_END_PERCENT,
+    loadedBytes: lastLoadedBytes,
+    totalBytes: lastTotalBytes,
     model: entry.modelId,
     tier: entry.tier,
     device: entry.device,
     badgeLabel: entry.badgeLabel,
-    message: `Verifying ${entry.shortLabel} runtime...`,
+    message: `Finalizing ${entry.shortLabel} runtime...`,
   });
 
+  // Step 3: Warm-up check (98% -> 100%)
   self.postMessage({
     type: "stage",
     stage: "warmup",
-    percent: WARMUP_PERCENT,
+    percent: Math.min(COMPILE_END_PERCENT, WARMUP_PERCENT),
+    loadedBytes: lastLoadedBytes,
+    totalBytes: lastTotalBytes,
     model: entry.modelId,
     tier: entry.tier,
     device: entry.device,
     badgeLabel: entry.badgeLabel,
-    message: "Running 1-token warm-up check...",
+    message: `Running ${entry.shortLabel} warm-up check...`,
   });
 
   const warmupInputs = await tokenizeConversation(tokenizer, [{ role: "user", content: "Hi" }]);
@@ -354,11 +451,13 @@ async function loadExplicitPlanEntry(entry: GemmaModelPlanEntry): Promise<void> 
     type: "ready",
     stage: "ready",
     percent: READY_PERCENT,
+    loadedBytes: lastLoadedBytes,
+    totalBytes: lastTotalBytes,
     model: entry.modelId,
     tier: entry.tier,
     device: entry.device,
     badgeLabel: entry.badgeLabel,
-    message: `${entry.shortLabel} active locally (${entry.device.toUpperCase()})`,
+    message: `${entry.shortLabel} active locally (${entry.device === "wasm" ? `CPU WASM, ${entry.numThreads}T` : "WEBGPU"})`,
   });
 }
 
@@ -380,16 +479,14 @@ async function handleLoad(msg: Extract<WorkerInMessage, { type: "load" }>): Prom
   self.postMessage({
     type: "stage",
     stage: "probing",
-    percent: 1,
-    message: "Checking device hardware and WebGPU limits...",
+    percent: 0,
+    message: "Checking device hardware and memory budget...",
   });
 
   const probe = await runHardwareProbe(msg.hints);
   const fullPlan = msg.preferredPlanEntry
     ? [msg.preferredPlanEntry]
-    : selectGemmaModelPlan(
-        msg.forceMobileTier ? { ...probe, isMobileUserAgent: true } : probe,
-      );
+    : selectLocalModelPlan(probe, msg.preferredModel ?? "lfm2.5");
 
   self.postMessage({
     type: "probe-result",
@@ -405,20 +502,24 @@ async function handleLoad(msg: Extract<WorkerInMessage, { type: "load" }>): Prom
       return;
     } catch (err) {
       lastError = err;
+      const errUrl = extractUrlFromError(err);
+      console.warn(
+        `[LokiBot Worker] Attempt ${i + 1}/${fullPlan.length} failed (${attempt.modelId} on ${attempt.device}):`,
+        errUrl ? `url=${errUrl}` : "",
+        err instanceof Error ? err.message : err,
+      );
       self.postMessage({
         type: "attempt-failed",
         failed: attempt,
-        message: err instanceof Error ? err.message : "Model load attempt failed.",
+        message: formatLocalAiError(err),
       });
     }
   }
 
   self.postMessage({
     type: "load-error",
-    message:
-      lastError instanceof Error
-        ? lastError.message
-        : "Could not initialize Gemma 3 locally on this device.",
+    message: formatLocalAiError(lastError),
+    detail: lastError instanceof Error ? lastError.message : String(lastError ?? ""),
   });
 }
 
@@ -427,7 +528,7 @@ async function handleGenerate(msg: Extract<WorkerInMessage, { type: "generate" }
     self.postMessage({
       type: "generate-error",
       id: msg.id,
-      message: "Local Gemma model is not ready yet.",
+      message: "Local AI model is not ready yet.",
     });
     return;
   }
@@ -442,12 +543,32 @@ async function handleGenerate(msg: Extract<WorkerInMessage, { type: "generate" }
     const previousAssistantReplies = sanitizedHistory
       .filter((m) => m.role === "assistant")
       .map((m) => m.content);
-    const dialogue =
-      sanitizedHistory.length > 0
-        ? sanitizedHistory
-        : [{ role: "user" as const, content: latestUserMsg }];
 
-    const systemPrompt = buildFocusedSlmSystemPrompt(latestUserMsg, now);
+    // High-precision Fact-Card RAG (top 1-2 cards, <= 220 tokens)
+    const { systemPrompt, retrieval } = buildFactCardSystemPrompt(latestUserMsg, now);
+
+    // Strict Contact Fallback: skip LLM generation completely when out of scope
+    if (retrieval.isOutOfScope) {
+      const validated = validateOrRepairSlmReply({
+        rawReply: "",
+        userPrompt: latestUserMsg,
+        previousAssistantReplies,
+        welcomeText: msg.welcomeText,
+        now,
+      });
+      self.postMessage({
+        type: "result",
+        id: msg.id,
+        text: validated.text,
+        engine: "grounded",
+        device: activeDevice,
+        tier: activeTier,
+        model: activeEntry.modelId,
+      });
+      return;
+    }
+
+    const dialogue = [{ role: "user" as const, content: latestUserMsg }];
 
     let inputs: Record<string, unknown>;
     try {
@@ -464,6 +585,29 @@ async function handleGenerate(msg: Extract<WorkerInMessage, { type: "generate" }
 
     const promptLen = getInputTokenLength(inputs);
     let streamedRaw = "";
+    let lastFlushAt = 0;
+    let lastFlushedText = "";
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const flushStream = () => {
+      if (flushTimer) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      const cleanedPartial = cleanSlmOutput(streamedRaw);
+      if (cleanedPartial && cleanedPartial !== lastFlushedText) {
+        lastFlushedText = cleanedPartial;
+        lastFlushAt = performance.now();
+        self.postMessage({
+          type: "stream",
+          id: msg.id,
+          text: cleanedPartial,
+          device: activeDevice,
+          tier: activeTier,
+          model: activeEntry?.modelId,
+        });
+      }
+    };
 
     const streamer = new TextStreamer(
       activeTokenizer as unknown as ConstructorParameters<typeof TextStreamer>[0],
@@ -473,30 +617,39 @@ async function handleGenerate(msg: Extract<WorkerInMessage, { type: "generate" }
         callback_function: (chunk: string) => {
           if (!chunk) return;
           streamedRaw += chunk;
-          const cleanedPartial = cleanSlmOutput(streamedRaw);
-          if (cleanedPartial) {
-            self.postMessage({
-              type: "stream",
-              id: msg.id,
-              text: cleanedPartial,
-              device: activeDevice,
-              tier: activeTier,
-              model: activeEntry?.modelId,
-            });
+          const nowMs = performance.now();
+          if (nowMs - lastFlushAt >= WORKER_STREAM_THROTTLE_MS) {
+            flushStream();
+          } else if (!flushTimer) {
+            flushTimer = setTimeout(flushStream, WORKER_STREAM_THROTTLE_MS);
           }
         },
       },
     );
 
-    const outputIds = await activeModel.generate({
+    const genConfig = getGenerationConfigForTier(activeTier);
+    const eosTokenId = activeTokenizer.eos_token_id;
+    const baseGenerateArgs: Record<string, unknown> = {
       ...inputs,
-      max_new_tokens: activeTier === "270m" ? 140 : 180,
-      temperature: 0.35,
-      do_sample: true,
-      top_p: 0.9,
-      repetition_penalty: 1.12,
+      ...genConfig,
+      ...(eosTokenId !== undefined ? { eos_token_id: eosTokenId } : {}),
       streamer,
-    });
+    };
+
+    let outputIds: unknown;
+    try {
+      outputIds = await activeModel.generate({
+        ...baseGenerateArgs,
+        stop_strings: ["<|im_end|>", "<|endoftext|>", "\nUser:", "\nHuman:"],
+      });
+    } catch {
+      outputIds = await activeModel.generate(baseGenerateArgs);
+    }
+
+    if (flushTimer) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
+    }
 
     const newTokenIds = sliceNewTokens(outputIds, promptLen);
     const decoded = activeTokenizer.batch_decode(newTokenIds, {
@@ -522,10 +675,14 @@ async function handleGenerate(msg: Extract<WorkerInMessage, { type: "generate" }
       model: activeEntry.modelId,
     });
   } catch (err) {
+    console.warn(
+      "[LokiBot Worker] Generation failed:",
+      err instanceof Error ? err.message : err,
+    );
     self.postMessage({
       type: "generate-error",
       id: msg.id,
-      message: err instanceof Error ? err.message : "Gemma generation failed.",
+      message: formatLocalAiError(err),
     });
   }
 }
