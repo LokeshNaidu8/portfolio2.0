@@ -21,14 +21,68 @@ const display = Bricolage_Grotesque({
 const body = Manrope({ subsets: ["latin"], display: "swap", variable: "--font-body-family" });
 const mono = JetBrains_Mono({ subsets: ["latin"], display: "swap", variable: "--font-mono-family" });
 
+const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://lokeshnaidu.in").replace(/\/+$/, "");
+const OG_IMAGE_ALT =
+  "Lokesh Naidu — Senior Python Developer & Software Architect Portfolio featuring 3D scenes and Tesseract client-side AI";
+
 export const metadata: Metadata = {
+  metadataBase: new URL(SITE_URL),
   title: `${SITE.name} — ${SITE.role}`,
   description: SITE.intro,
+  alternates: {
+    canonical: "/",
+  },
   openGraph: {
     title: `${SITE.name} — ${SITE.role}`,
     description: SITE.intro,
+    url: SITE_URL,
+    siteName: `${SITE.name} Portfolio`,
+    locale: "en_IN",
     type: "website",
+    images: [
+      {
+        url: "/og-image.png",
+        width: 1200,
+        height: 630,
+        type: "image/png",
+        alt: OG_IMAGE_ALT,
+      },
+    ],
   },
+  twitter: {
+    card: "summary_large_image",
+    title: `${SITE.name} — ${SITE.role}`,
+    description: SITE.intro,
+    creator: "@Lokesh_WN",
+    images: [
+      {
+        url: "/og-image.png",
+        width: 1200,
+        height: 630,
+        alt: OG_IMAGE_ALT,
+      },
+    ],
+  },
+};
+
+const structuredData = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Person",
+      name: SITE.name,
+      jobTitle: SITE.role,
+      url: SITE_URL,
+      image: `${SITE_URL}/og-image.png`,
+      sameAs: SITE.socials.map((s) => s.href),
+    },
+    {
+      "@type": "WebSite",
+      name: `${SITE.name} Portfolio`,
+      url: SITE_URL,
+      description: SITE.intro,
+    },
+  ],
 };
 
 const noFlash = `
@@ -101,6 +155,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           {/* Production-only fingerprint cleanup for third-party globals and DOM markers */}
           <StackStealthGuard />
         </Providers>
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }}
+        />
         <script dangerouslySetInnerHTML={{ __html: noFlash }} />
       </body>
     </html>
