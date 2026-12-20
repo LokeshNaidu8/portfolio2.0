@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import gsap from "gsap";
-import { ArrowUpRight, Moon, Sun } from "lucide-react";
-import { Tooltip } from "@heroui/react";
+import { ArrowUpRight } from "lucide-react";
 import { usePalette } from "@/components/theme/theme-context";
+import { ThemeModeButton } from "@/components/nav/theme-mode-button";
 import { ThemeStudio } from "@/components/theme/theme-studio";
 import { TransitionLink } from "@/components/transition/transition-link";
 import { useTransitionRouter } from "@/components/transition/transition-provider";
@@ -65,7 +65,7 @@ export function MorphingGlassNavbar() {
   const { navigate, isTransitioning } = useTransitionRouter();
   const isTransitioningRef = useRef(isTransitioning);
   isTransitioningRef.current = isTransitioning;
-  const { triggerOverlayWave, mode, toggleMode, mounted, hapticsEnabled } = usePalette();
+  const { triggerOverlayWave, hapticsEnabled } = usePalette();
   const { status: lokiStatus, progress: lokiProgress, isBusy: isLokiBusy } = useLokiBotStatus();
   const isDownloading = lokiStatus === "downloading";
   const isDownloadingRef = useRef(isDownloading);
@@ -981,48 +981,8 @@ export function MorphingGlassNavbar() {
               isHomeArmed={isHomeArmed}
             />
           </a>
+          <ThemeModeButton />
           <ThemeStudio />
-          <Tooltip
-            content={
-              mounted
-                ? mode === "dark"
-                  ? "Switch to light mode"
-                  : "Switch to dark mode"
-                : "Toggle color mode"
-            }
-            placement="bottom"
-            delay={250}
-            closeDelay={0}
-          >
-            <button
-              type="button"
-              onClick={() => {
-                triggerHaptic("micro");
-                toggleMode();
-              }}
-              data-testid="mode-toggle-btn"
-              aria-label={
-                mounted
-                  ? mode === "dark"
-                    ? "Switch to light mode"
-                    : "Switch to dark mode"
-                  : "Toggle color mode"
-              }
-              className="tactile-press glass-nav group flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full text-ink/85 transition-transform duration-150 hover:scale-[1.04] hover:text-ink sm:h-12 sm:w-12"
-            >
-              {mounted && mode === "light" ? (
-                <Moon
-                  aria-hidden="true"
-                  className="h-[18px] w-[18px] transition-transform duration-200 group-hover:-rotate-12"
-                />
-              ) : (
-                <Sun
-                  aria-hidden="true"
-                  className="h-[18px] w-[18px] transition-transform duration-200 group-hover:rotate-45"
-                />
-              )}
-            </button>
-          </Tooltip>
         </div>
 
         {/* Right Anchor: Kinetic Command Compass + Orbital Scroll-Dial Trigger */}

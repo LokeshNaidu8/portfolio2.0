@@ -31,6 +31,7 @@ import {
   writeStoredHapticsEnabled,
 } from "@/lib/haptics";
 import { dispatchOverlayWave } from "@/lib/geo-wave-bus";
+import { THEME_SYNC_EVENT } from "@/lib/theme-transition";
 import type { OverlayWaveOrigin } from "@/lib/geo-wave";
 
 type PaletteCtx = {
@@ -208,22 +209,46 @@ export function PaletteProvider({ children }: { children: React.ReactNode }) {
 
   const toggleMode = useCallback(() => {
     const nextMode = mode === "dark" ? "light" : "dark";
-    setTheme(nextMode);
+    let nextStudioThemeId = studioThemeId;
+    let nextSeed = seed;
+
     // Keep studio theme in sync if toggling between dark and light directly
     if (nextMode === "light" && studioThemeId && studioThemeId !== "minimal-light") {
+      nextStudioThemeId = "minimal-light";
+      nextSeed = STUDIO_THEMES[3].seed;
       setStudioThemeIdState("minimal-light");
-      setSeedState(STUDIO_THEMES[3].seed);
+      setSeedState(nextSeed);
       try {
         localStorage.setItem(STUDIO_THEME_STORAGE_KEY, "minimal-light");
       } catch {}
     } else if (nextMode === "dark" && studioThemeId === "minimal-light") {
+      nextStudioThemeId = "dark-obsidian";
+      nextSeed = STUDIO_THEMES[0].seed;
       setStudioThemeIdState("dark-obsidian");
-      setSeedState(STUDIO_THEMES[0].seed);
+      setSeedState(nextSeed);
       try {
         localStorage.setItem(STUDIO_THEME_STORAGE_KEY, "dark-obsidian");
       } catch {}
     }
-  }, [mode, setTheme, studioThemeId]);
+
+    // Apply class and CSS tokens synchronously so startViewTransition captures the exact new theme
+    if (typeof document !== "undefined") {
+      const root = document.documentElement;
+      root.classList.toggle("dark", nextMode === "dark");
+      root.classList.toggle("light", nextMode === "light");
+      root.style.colorScheme = nextMode;
+      const vars = buildVars(nextSeed, nextMode, nextStudioThemeId);
+      Object.entries(vars).forEach(([k, v]) => root.style.setProperty(k, v));
+      root.style.setProperty("--ui-hue", String(nextSeed.hue));
+      root.dataset.studioTheme = nextStudioThemeId ?? "custom";
+    }
+
+    setTheme(nextMode);
+
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(THEME_SYNC_EVENT, { detail: { mode: nextMode } }));
+    }
+  }, [mode, seed, setTheme, studioThemeId]);
 
   const triggerOverlayWave = useCallback((origin: OverlayWaveOrigin) => {
     dispatchOverlayWave(origin);

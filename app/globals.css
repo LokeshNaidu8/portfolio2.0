@@ -479,4 +479,174 @@ body {
   .tactile-press:active:not(:disabled):not([aria-disabled="true"]) {
     scale: 1 !important;
   }
+  .theme-toggle-spring,
+  .theme-toggle-svg,
+  .theme-toggle-core,
+  .theme-toggle-mask-cutout,
+  .theme-toggle-rays {
+    transition: none !important;
+  }
+  .theme-ring-glow,
+  .theme-fallback-ripple {
+    animation: none !important;
+    opacity: 0 !important;
+  }
 }
+
+/* Circular radial View Transition reveal for Dark/Light mode toggle */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
+}
+
+/* Low-end / unsupported browser fallback: lightweight 280ms surface transition */
+html.theme-transitioning-fallback body,
+html.theme-transitioning-fallback .glass-nav,
+html.theme-transitioning-fallback header,
+html.theme-transitioning-fallback main,
+html.theme-transitioning-fallback footer,
+html.theme-transitioning-fallback section,
+html.theme-transitioning-fallback article,
+html.theme-transitioning-fallback aside {
+  transition:
+    background-color 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 280ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+@keyframes theme-fallback-ripple {
+  0% {
+    transform: translate3d(-50%, -50%, 0) scale(0);
+    opacity: 0.36;
+  }
+  65% {
+    opacity: 0.16;
+  }
+  100% {
+    transform: translate3d(-50%, -50%, 0) scale(1);
+    opacity: 0;
+  }
+}
+
+.theme-fallback-ripple {
+  position: fixed;
+  pointer-events: none;
+  z-index: 9998;
+  border-radius: 9999px;
+  will-change: transform, opacity;
+  animation: theme-fallback-ripple 380ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes theme-ring-glow {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.72;
+  }
+  100% {
+    transform: scale(1.48);
+    opacity: 0;
+  }
+}
+
+.theme-ring-glow {
+  pointer-events: none;
+  position: absolute;
+  inset: -1px;
+  border-radius: 9999px;
+  border: 1.5px solid hsl(var(--ui-accent) / 0.85);
+  box-shadow: 0 0 18px hsl(var(--ui-accent) / 0.45);
+  will-change: transform, opacity;
+  animation: theme-ring-glow 480ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Tactile press spring for the Dark/Light mode button */
+.theme-toggle-spring {
+  transition: transform 220ms cubic-bezier(0.22, 1.35, 0.36, 1), color 180ms ease;
+  will-change: transform;
+}
+
+.theme-toggle-spring:hover {
+  transform: scale(1.04);
+}
+
+.theme-toggle-spring:active {
+  transform: scale(0.92);
+}
+
+.theme-toggle-spring[data-pulsing="true"] {
+  transform: scale(0.92);
+}
+
+/* Fluid GPU-composited Sun <-> Moon SVG mask morph */
+.theme-toggle-svg {
+  overflow: visible;
+  transform-origin: 50% 50%;
+  transition: transform 460ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.theme-toggle-svg[data-icon="moon"] {
+  transform: rotate(-12deg);
+}
+
+.theme-toggle-svg[data-icon="sun"] {
+  transform: rotate(0deg);
+}
+
+.theme-toggle-core {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.theme-toggle-svg[data-icon="moon"] .theme-toggle-core {
+  transform: scale(1.42);
+}
+
+.theme-toggle-svg[data-icon="sun"] .theme-toggle-core {
+  transform: scale(1);
+}
+
+.theme-toggle-mask-cutout {
+  transform-box: view-box;
+  transition: transform 440ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.theme-toggle-svg[data-icon="moon"] .theme-toggle-mask-cutout {
+  transform: translate3d(0, 0, 0);
+}
+
+.theme-toggle-svg[data-icon="sun"] .theme-toggle-mask-cutout {
+  transform: translate3d(7px, -7px, 0);
+}
+
+.theme-toggle-rays {
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+  transition:
+    transform 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 260ms ease;
+  will-change: transform, opacity;
+}
+
+.theme-toggle-svg[data-icon="moon"] .theme-toggle-rays {
+  transform: scale(0.2) rotate(-52deg);
+  opacity: 0;
+}
+
+.theme-toggle-svg[data-icon="sun"] .theme-toggle-rays {
+  transform: scale(1) rotate(0deg);
+  opacity: 1;
+}
+

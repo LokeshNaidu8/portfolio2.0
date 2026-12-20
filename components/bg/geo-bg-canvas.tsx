@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import gsap from "gsap";
 import { usePalette } from "@/components/theme/theme-context";
+import { THEME_SYNC_EVENT } from "@/lib/theme-transition";
 import { useStyleProtection } from "@/components/StyleProtectionProvider";
 import {
   buildConstellation,
@@ -2042,7 +2043,19 @@ function GeoBgCanvasEngine() {
       }
       syncLoopState();
     };
+    const onThemeSync = (event: Event) => {
+      const detail = (event as CustomEvent<{ mode?: "light" | "dark" }>).detail;
+      const nextMode: "light" | "dark" =
+        detail?.mode ?? (document.documentElement.classList.contains("dark") ? "dark" : "light");
+      paletteRef.current = readCanvasPalette(nextMode);
+      rebuildAllCaches();
+      if (overlayRef.current !== "none" && !document.hidden && isInViewport) {
+        drawFrame(0.016, (performance.now() - startTime) / 1000, false);
+      }
+      syncLoopState();
+    };
     window.addEventListener("geo-bg:sync", onOverlaySync);
+    window.addEventListener(THEME_SYNC_EVENT, onThemeSync);
 
     syncLoopState();
 
@@ -2073,6 +2086,7 @@ function GeoBgCanvasEngine() {
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("barba:beforeLeave", onBeforeLeave);
       window.removeEventListener("geo-bg:sync", onOverlaySync);
+      window.removeEventListener(THEME_SYNC_EVENT, onThemeSync);
       gsap.killTweensOf(pointer);
       gsap.killTweensOf(scrollMotion);
     };
